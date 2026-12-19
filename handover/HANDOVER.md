@@ -4,40 +4,20 @@ Living status file for work on this repo. One entry per working session lives in
 `handover/sessions/`. This file is the summary: what's true now, what's done, what's next.
 Update it at the end of every session.
 
-## 2026-12-19 (last) — Live Feed tab: NEW badge removed (`tools/live-feed-no-new.py`) — BUILT, NOT pushed
+## START HERE (2026-12-19 wrap) — Affiliates UNDER MAINTENANCE (fake referral buys in goptgc's API) + Live Feed NEW badge off
 
-Shaka: "take the NEW badge off of the Live Feed button. its not new anymore". The v2 tab row on index.html, h2-header.jsx
-(calculators + portfolio, `h2-header.jsx?v=5`) and charts.html's static twin. The classic header's NEW pills are left (not
-rendered under v2; removing their Tailwind classes would change tw.css). The PTGC Buys button's NEW pill is still there.
+| What | State |
+| --- | --- |
+| Affiliates podium showed $14,000,001 / $4,020,003 — cause: goptgc's referral API holds typed USD + made-up hashes + SQL-injection text for **myself1** / **ownedzz1** (45 rows); 26 are other people's real buys (one is the DAO's own) | Reported by Shaka to the PTGC team; evidence Sheet https://claude.ai/artifact/DKooAQGgWobqknjwM4iWyW |
+| `AFFIL_MAINTENANCE=true` — the page + Socials Affiliates Report show "Under Maintenance · Please check back soon." (`tools/affil-maintenance.py`) | **LIVE** `fc6016756`, live-checked |
+| Live Feed tab NEW badge removed (`tools/live-feed-no-new.py`) | **PUSHED** `91f86655c` |
+| Page re-pricing of off-market USD (`tools/affil-reprice.py`) | **PARKED** — Shaka waits for the PTGC team |
 
-## START HERE (2026-12-19, later) — Affiliates UNDER MAINTENANCE (`AFFIL_MAINTENANCE=true`, `tools/affil-maintenance.py`) — PUSHED `fc6016756`, LIVE-CHECKED
+**Next:** when the PTGC team answers — drop or re-price the two referrers' buys, then `AFFIL_MAINTENANCE=false` + live check.
+**Hold** the unpaid December commissions to myself1 (9.16M PTGC) and ownedzz1 (4.91M PTGC). Audit VI item 7 (DAO Buys) is still
+the code queue after that. Details: `sessions/2026-12-19.md`.
 
-Shaka: "change our page to have the affiliate page show a 'Under Maintenance' badge for now until we can show the correct data".
-`AFFIL_MAINTENANCE=true` (module scope, just above AFFIL2:JSX:BEGIN): #/affiliates = hero (Back, coin, title) + an UNDER
-MAINTENANCE badge + "Please check back soon." (Shaka: no note of why) + the referral-link footer, no figures (`AffilMaintPage`, inline styles + af-* classes, tw.css
-untouched); Socials → Affiliates Report opens the same note (`AffilMaintModal`) instead of the card. The deploy gate's mount
-probe (`tools/harness/probes/ci-mounted.js`) now also passes a root with `[data-maint]` (the page is 33 nodes, the gate wanted
-> 40). Harness: 1280 / 390 / the Socials row rendered; compile ok; ci-mount home, ptgc, ufo, affiliates, social, ptgc-390 ok.
-index.html 99cef3ce, ci-mounted.js 54f7e99a. To bring the page back: `AFFIL_MAINTENANCE=false` (and, if wanted,
-`python3 tools/affil-reprice.py` — the two scripts apply in either order). Why: the goptgc referral API holds typed USD amounts,
-made-up hashes (`0xdeadbeef…`, `0x1234`) and SQL-injection text for myself1 / ownedzz1 — the shared Sheet "goptgc referral API
-— suspicious entries" (https://claude.ai/artifact/DKooAQGgWobqknjwM4iWyW) lists all 45 rows; Shaka sent it to the PTGC team.
-
-## START HERE (2026-12-19) — Affiliates: off-market USD figures re-priced on the page — PARKED (`tools/affil-reprice.py` ready, index.html left as live)
-
-Shaka: "457.84 million ptgc is only worth around 9900" — the December podium read myself1 $4,020,003 / ownedzz1 $14,000,001.
-Cause: the worker copies stats.goptgc.com's `usd_amount` as-is (worker STEP 3, `parseFloat(tx.usd_amount)`), and those two
-referrers' buys came in with typed round figures ($1 / $9,999 / $1,000,000 each). The PTGC quantities are right (his call).
-Fix (page only): `affilReprice` (module scope, after AFFIL2:JSX:END) checks every buy against that UTC day's PTGC close from
-`data/charts-data.json`; more than 3x off, or $0, → ptgc × close (`usdReported` keeps the old figure), entry usdAmount re-summed.
-Both fetches use it (the page + the Socials Affiliates Report card). meetsThreshold / commissions untouched (no verdict flips
-on today's data). Live payload: 41 buys re-priced (26 December + 15 old $0 buys), Dec $18,023,638 → ~$17,150, all-time
-$18,670,073 → ~$664,980; myself1 $9,434.54, ownedzz1 $4,079.34. Harness: fixture of myself1's 11 buys, before / after renders,
-ci-mount affiliates / social / ptgc ok; compile ok. Shaka 2026-12-19: "i dont want to change ours until I hear from them" (the goptgc / PTGC team, told about the fake submissions: `0xdeadbeef`, `0x' OR '1'` in transaction_hash, client-typed usd_amount) — to apply later: `python3 tools/affil-reprice.py` (→ index.html 8345fd88). Open: the ToolBox data file still holds the bad
-figures (a worker v9 could price at sync); several of those buys' txs were sent by other wallets (one is the DAO treasury's own
-Dec 7 buy, 0x974a…46bd) — flagged to Shaka; he judged the quantities right.
-
-## START HERE (2026-11-07 wrap) — Site check GREEN again: tw.css rebuilt — PUSHED (`12e9e4f25`), CHECK GREEN, LIVE-CHECKED
+## Before that (2026-11-07 wrap) — Site check GREEN again: tw.css rebuilt — PUSHED (`12e9e4f25`), CHECK GREEN, LIVE-CHECKED
 
 | What | State |
 | --- | --- |
@@ -2829,6 +2809,7 @@ found DOWN and fixed — the `ptgcapi` worker, not this repo** (`sessions/2026-0
    in dry-run would have shown up here too).
 
 ## Session log
+- `sessions/2026-12-19.md` — fake referral buys in goptgc's API (myself1 / ownedzz1); Affiliates under maintenance (`fc6016756`); Live Feed NEW badge off; affil-reprice.py parked.
 - `sessions/2026-11-07.md` — Site check green again: the committed tw.css was stale since `f78da449d` (16 dead leaderboard classes), rebuilt, v=10; the "cloud build drops rules" gotcha retracted.
 - `sessions/2026-10-29.md` — Audit VI item 6 hourly-run check PASSED; Live Feed back to plain BUY / SELL (`d95982c8e`).
 - `sessions/2026-10-28.md` — Audit VI roadmap items 1–6 built (worker v8, deck toggle, Loading Switch, mount gate, splice scripts, atomic writes).
