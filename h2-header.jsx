@@ -54,7 +54,7 @@ const H2Stat=({label,value,loading,skW})=>(
     {loading?<div className="h2-statv"><H2Sk w={skW} h="1em" className="opacity-60"/></div>:<div className="h2-tref2 tn h2-statv h2-sh">{value}</div>}
   </div>);
 /* The tabs, in the dashboard's order. Live Feed opens the deck on the dashboard (open=feed). */
-const H2_PAGES=[['dashboard','Dashboard'],['kpi','KPI Report'],['social','Socials'],['calculators','Calculators'],['charts','Charts'],['feed','Live Feed','NEW'],['portfolio','Portfolio'],['affiliates','Affiliates']];
+const H2_PAGES=[['dashboard','Dashboard'],['kpi','KPI Report'],['social','Socials'],['calculators','Calculators'],['charts','Charts'],['feed','Live Feed'],['portfolio','Portfolio'],['affiliates','Affiliates']];
 /* The sticky tab row: a black wrapper around the gold band (h2.css .h2-tabs). `mini` = the token · price
    line, shown when `miniOn` (the dashboard shows it once its banner has scrolled away; same here). */
 /* c3 (Audit III, 2026-10-07): the scroll cue for the gold band — MIRRORS index.html's useScrollCue / H2Cues / h2CenterActiveTab. */

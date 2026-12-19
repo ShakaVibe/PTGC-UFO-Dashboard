@@ -4,7 +4,13 @@ Living status file for work on this repo. One entry per working session lives in
 `handover/sessions/`. This file is the summary: what's true now, what's done, what's next.
 Update it at the end of every session.
 
-## START HERE (2026-12-19, later) — Affiliates UNDER MAINTENANCE (`AFFIL_MAINTENANCE=true`, `tools/affil-maintenance.py`) — BUILT, NOT pushed
+## 2026-12-19 (last) — Live Feed tab: NEW badge removed (`tools/live-feed-no-new.py`) — BUILT, NOT pushed
+
+Shaka: "take the NEW badge off of the Live Feed button. its not new anymore". The v2 tab row on index.html, h2-header.jsx
+(calculators + portfolio, `h2-header.jsx?v=5`) and charts.html's static twin. The classic header's NEW pills are left (not
+rendered under v2; removing their Tailwind classes would change tw.css). The PTGC Buys button's NEW pill is still there.
+
+## START HERE (2026-12-19, later) — Affiliates UNDER MAINTENANCE (`AFFIL_MAINTENANCE=true`, `tools/affil-maintenance.py`) — PUSHED `fc6016756`, LIVE-CHECKED
 
 Shaka: "change our page to have the affiliate page show a 'Under Maintenance' badge for now until we can show the correct data".
 `AFFIL_MAINTENANCE=true` (module scope, just above AFFIL2:JSX:BEGIN): #/affiliates = hero (Back, coin, title) + an UNDER
