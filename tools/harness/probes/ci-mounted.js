@@ -2,6 +2,7 @@
 // content; charts.html (plain JS): a chart canvas and text. Read by ci-mount.js.
 (()=>{const root=document.getElementById('root'),t=(document.body.innerText||'').trim();
   if(root){const boot=!!root.querySelector('[data-boot]'),nodes=root.querySelectorAll('*').length;
-    return JSON.stringify({ok:!boot&&nodes>40&&t.length>200,boot,nodes,text:t.length});}
+    const maint=!!root.querySelector('[data-maint]');   // 2026-12-19: a deliberate maintenance page (AFFIL_MAINTENANCE) is small on purpose
+    return JSON.stringify({ok:!boot&&(maint||(nodes>40&&t.length>200)),boot,nodes,text:t.length,maint});}
   const canvas=document.querySelectorAll('canvas').length;
   return JSON.stringify({ok:canvas>0&&t.length>200,canvas,text:t.length});})()

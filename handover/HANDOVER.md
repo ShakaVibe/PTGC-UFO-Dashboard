@@ -4,6 +4,33 @@ Living status file for work on this repo. One entry per working session lives in
 `handover/sessions/`. This file is the summary: what's true now, what's done, what's next.
 Update it at the end of every session.
 
+## START HERE (2026-12-19, later) — Affiliates UNDER MAINTENANCE (`AFFIL_MAINTENANCE=true`, `tools/affil-maintenance.py`) — BUILT, NOT pushed
+
+Shaka: "change our page to have the affiliate page show a 'Under Maintenance' badge for now until we can show the correct data".
+`AFFIL_MAINTENANCE=true` (module scope, just above AFFIL2:JSX:BEGIN): #/affiliates = hero (Back, coin, title) + an UNDER
+MAINTENANCE badge + "Please check back soon." (Shaka: no note of why) + the referral-link footer, no figures (`AffilMaintPage`, inline styles + af-* classes, tw.css
+untouched); Socials → Affiliates Report opens the same note (`AffilMaintModal`) instead of the card. The deploy gate's mount
+probe (`tools/harness/probes/ci-mounted.js`) now also passes a root with `[data-maint]` (the page is 33 nodes, the gate wanted
+> 40). Harness: 1280 / 390 / the Socials row rendered; compile ok; ci-mount home, ptgc, ufo, affiliates, social, ptgc-390 ok.
+index.html 99cef3ce, ci-mounted.js 54f7e99a. To bring the page back: `AFFIL_MAINTENANCE=false` (and, if wanted,
+`python3 tools/affil-reprice.py` — the two scripts apply in either order). Why: the goptgc referral API holds typed USD amounts,
+made-up hashes (`0xdeadbeef…`, `0x1234`) and SQL-injection text for myself1 / ownedzz1 — the shared Sheet "goptgc referral API
+— suspicious entries" (https://claude.ai/artifact/DKooAQGgWobqknjwM4iWyW) lists all 45 rows; Shaka sent it to the PTGC team.
+
+## START HERE (2026-12-19) — Affiliates: off-market USD figures re-priced on the page — PARKED (`tools/affil-reprice.py` ready, index.html left as live)
+
+Shaka: "457.84 million ptgc is only worth around 9900" — the December podium read myself1 $4,020,003 / ownedzz1 $14,000,001.
+Cause: the worker copies stats.goptgc.com's `usd_amount` as-is (worker STEP 3, `parseFloat(tx.usd_amount)`), and those two
+referrers' buys came in with typed round figures ($1 / $9,999 / $1,000,000 each). The PTGC quantities are right (his call).
+Fix (page only): `affilReprice` (module scope, after AFFIL2:JSX:END) checks every buy against that UTC day's PTGC close from
+`data/charts-data.json`; more than 3x off, or $0, → ptgc × close (`usdReported` keeps the old figure), entry usdAmount re-summed.
+Both fetches use it (the page + the Socials Affiliates Report card). meetsThreshold / commissions untouched (no verdict flips
+on today's data). Live payload: 41 buys re-priced (26 December + 15 old $0 buys), Dec $18,023,638 → ~$17,150, all-time
+$18,670,073 → ~$664,980; myself1 $9,434.54, ownedzz1 $4,079.34. Harness: fixture of myself1's 11 buys, before / after renders,
+ci-mount affiliates / social / ptgc ok; compile ok. Shaka 2026-12-19: "i dont want to change ours until I hear from them" (the goptgc / PTGC team, told about the fake submissions: `0xdeadbeef`, `0x' OR '1'` in transaction_hash, client-typed usd_amount) — to apply later: `python3 tools/affil-reprice.py` (→ index.html 8345fd88). Open: the ToolBox data file still holds the bad
+figures (a worker v9 could price at sync); several of those buys' txs were sent by other wallets (one is the DAO treasury's own
+Dec 7 buy, 0x974a…46bd) — flagged to Shaka; he judged the quantities right.
+
 ## START HERE (2026-11-07 wrap) — Site check GREEN again: tw.css rebuilt — PUSHED (`12e9e4f25`), CHECK GREEN, LIVE-CHECKED
 
 | What | State |

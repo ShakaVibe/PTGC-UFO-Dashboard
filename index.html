@@ -16500,7 +16500,8 @@
           {showDAOShareModal&&!cfg.hasDAO&&<PtgcByUfoSocialModal p={computePtgcBurnedByUfo(delivered,ptgcByUfoLive,burnHistoryCache,data)} price={ptgcPrice} onClose={()=>closeModalAndReturn(setShowDAOShareModal)}/>}
           
           {/* Affiliates Report share card — 2026-09-29: AffiliateSocialModal at module scope (leaderboard + clean All-Time bar) */}
-          {showAffiliateShareModal&&<AffiliateSocialModal data={affiliateShareData} loading={affiliateShareLoading} error={affiliateShareError} onRetry={loadAffiliateShare} month={affiliateShareMonth} setMonth={setAffiliateShareMonth} onClose={()=>closeModalAndReturn(setShowAffiliateShareModal)}/>}
+          {showAffiliateShareModal&&AFFIL_MAINTENANCE&&<AffilMaintModal onClose={()=>closeModalAndReturn(setShowAffiliateShareModal)}/>}
+          {showAffiliateShareModal&&!AFFIL_MAINTENANCE&&<AffiliateSocialModal data={affiliateShareData} loading={affiliateShareLoading} error={affiliateShareError} onRetry={loadAffiliateShare} month={affiliateShareMonth} setMonth={setAffiliateShareMonth} onClose={()=>closeModalAndReturn(setShowAffiliateShareModal)}/>}
 
           {/* RH Cores Liquidity Share Modal — 2026-09-28: RhCoresSocialModal at module scope (the RH photo card) */}
           {showRHCoresShareModal&&<RhCoresSocialModal token={token} pairs={data?.pairs||[]} otherPairs={otherTokenPairs||[]} otherStatus={otherPairsStatus} onRetry={loadOtherTokenPairs} onClose={()=>closeModalAndReturn(setShowRHCoresShareModal)}/>}
@@ -17266,6 +17267,53 @@
       );
     };
 
+    /* AFFILIATES MAINTENANCE (2026-12-19, tools/affil-maintenance.py) ————————————————————————————
+       true = the Affiliates page and the Socials Affiliates Report show "Under Maintenance" and no figures.
+       The goptgc referral API took buys with typed USD amounts and made-up hashes (two referrers, December
+       2026), so the page's dollar figures are wrong until that is cleaned up. false = everything back. */
+    const AFFIL_MAINTENANCE=true;
+    const AFFIL_MAINT_MSG="Please check back soon.";   // Shaka: no note of why it is down
+    const AffilMaintBadge=()=>(
+      <span style={{display:'inline-flex',alignItems:'center',gap:8,padding:'8px 18px',borderRadius:999,border:'1px solid rgba(250,204,21,.55)',background:'rgba(250,204,21,.12)',color:'#fde047',fontFamily:"'Orbitron',sans-serif",fontWeight:700,fontSize:14,letterSpacing:'.14em',textTransform:'uppercase',boxShadow:'0 0 26px rgba(234,179,8,.25)'}}>
+        <span aria-hidden="true">🛠️</span>Under Maintenance
+      </span>);
+    const AffilMaintCard=({children})=>(
+      <div style={{maxWidth:560,margin:'0 auto',padding:'28px 26px',borderRadius:18,border:'1px solid rgba(250,204,21,.3)',background:'rgba(20,20,20,.88)',boxShadow:'0 0 40px rgba(234,179,8,.15)',textAlign:'center'}}>
+        <AffilMaintBadge/>
+        <p style={{color:'rgba(255,255,255,.78)',fontSize:16,lineHeight:1.6,margin:'18px 0 0'}}>{AFFIL_MAINT_MSG}</p>
+        {children}
+      </div>);
+    const AffilMaintPage=({onBack})=>(
+      <div className="af min-h-screen" data-maint="affiliates">
+        <div className="af-art" aria-hidden="true"></div>
+        <header className="af-hero">
+          <div className="af-sky" aria-hidden="true"></div><div className="af-fade" aria-hidden="true"></div>
+          <div className="af-hin">
+            <div className="af-top">
+              <button type="button" onClick={onBack} className="af-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><path d="M15 19l-7-7 7-7"/></svg>Back to PTGC</button>
+            </div>
+            <div className="af-coin" aria-hidden="true"><div className="halo"></div><img className="corona" src="logos/header/coin-corona.webp" alt=""/><div className="flare"></div><div className="flare-v"></div><div className="flare-h"></div><img className="logo" src="logos/ptgc/logo-512.webp" alt=""/></div>
+            <div className="af-ttl"><h1>PTGC <em>AFFILIATE</em> PROGRAM</h1></div>
+          </div>
+        </header>
+        <div className="af-gap" aria-hidden="true"></div>
+        <div className="af-in">
+          <div style={{padding:'8px 16px 40px'}}><AffilMaintCard/></div>
+        </div>
+        <footer className="af-foot">
+          <a href="https://goptgc.com/#/ptgc-onboarding" target="_blank" rel="noopener noreferrer" className="af-btn purple"><img src="logos/socials/hub/ptgc-affiliates.png" alt=""/><span className="lb">Setup Your Own Referral Link</span><span className="ch">›</span></a>
+          <p>PTGC Affiliate Program • Public Dashboard</p>
+        </footer>
+      </div>);
+    const AffilMaintModal=({onClose})=>(
+      <Modal className="z-[9999] flex items-center justify-center p-4" style={{background:'rgba(0,0,0,0.78)',backdropFilter:'blur(4px)'}} onClose={onClose} label="Affiliates report under maintenance">
+        <div onClick={e=>e.stopPropagation()} style={{width:'100%',maxWidth:560}}>
+          <AffilMaintCard>
+            <button type="button" onClick={onClose} style={{marginTop:22,padding:'10px 26px',borderRadius:12,border:'1px solid rgba(250,204,21,.4)',background:'rgba(234,179,8,.18)',color:'#fef08a',fontWeight:600,cursor:'pointer'}}>Got it</button>
+          </AffilMaintCard>
+        </div>
+      </Modal>);
+
     /* AFFIL2:JSX:BEGIN */
     /* AFFILIATE PROGRAM v2 (2026-10-22) — two small pieces the page's new look needs (tools/affiliate-v2.py). */
     const AfSea=({ptgc})=>{const pct=((ptgc||0)/PTGC_SUPPLY_GLOBAL)*100;const cs=getBurnC(pct).slice(0,3);   // the stats bars' "x2 🐋" as the sea art
@@ -17685,6 +17733,7 @@
         });
       },[commLogEntries,commSortCol,commSortDir]);
       
+      if(AFFIL_MAINTENANCE)return <AffilMaintPage onBack={onBack}/>;   // 2026-12-19: no figures until the referral data is clean
       if(loading){
         return(
           <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
