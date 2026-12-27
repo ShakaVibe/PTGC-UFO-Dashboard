@@ -26,7 +26,7 @@
 //   a dispatch call runs at once. The 08:00 commission sync is unchanged — the two
 //   crons are told apart by `event.cron`. Needs the secret DISPATCH_TOKEN: a
 //   fine-grained token for ShakaVibe/PTGC-UFO-Dashboard only, permission
-//   "Actions: Read and write" (falls back to GITHUB_TOKEN if unset).
+//   "Actions: Read and write".
 // v8 (2026-10-28, Audit VI item 1 — the half of Audit IV e5/e6 that needs NO new keys):
 //   FIX — `/read` and `/write` took `path` straight into the GitHub contents URL.
 //   fetch() normalises `..`, so `path=../../PTGC-UFO-Dashboard/contents/index.html`
@@ -37,8 +37,8 @@
 //   Also: the secret is compared in constant time (secretMatches), and an unexpected
 //   throw answers a generic 500 — the reason goes to the Worker log, not to the caller.
 //   Still open from e5/e6, when you are ready for keys: re-issue GITHUB_TOKEN as a
-//   fine-grained token scoped to ToolBox (Contents read/write) and drop the
-//   `|| env.GITHUB_TOKEN` fallback in dispatchDataPipeline.
+//   fine-grained token scoped to ToolBox (Contents read/write). The hourly
+//   dispatch uses DISPATCH_TOKEN only.
 
 const GITHUB_OWNER = 'ShakaVibe';
 const GITHUB_REPO = 'ToolBox';
@@ -122,8 +122,8 @@ export default {
 // v7: START THE DASHBOARD'S DATA PIPELINE (workflow_dispatch, hourly)
 // ============================================
 async function dispatchDataPipeline(env) {
-  const token = env.DISPATCH_TOKEN || env.GITHUB_TOKEN;
-  if (!token) { console.error('dispatch: no DISPATCH_TOKEN / GITHUB_TOKEN secret'); return; }
+  const token = env.DISPATCH_TOKEN;
+  if (!token) { console.error('dispatch: no DISPATCH_TOKEN secret'); return; }
   const url = `https://api.github.com/repos/${PIPELINE_REPO}/actions/workflows/${PIPELINE_WORKFLOW}/dispatches`;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
