@@ -16,15 +16,18 @@
 // (value > 0) and in which PTGC was transferred TO the wallet. That is the router swap path
 // (PLS -> WPLS -> PTGC). `removeLiquidityETH…` calls also deliver PTGC to the wallet but pay no
 // PLS, so they fall out on value > 0 — they are LP withdrawals, not buys, and are counted in
-// `excluded.lpRemovals` so the number is visible. PLS the router refunds inside the same
-// transaction (internal_transactions back to the wallet) is subtracted from the amount spent.
+// `excluded.lpRemovals` so the number is visible. The treasury transaction files always carry an empty internal_transactions list, so the
+// PLS spent is the transaction value (the old refund loop never subtracted anything).
 //
 // Pricing is on-chain only (no GeckoTerminal/DexScreener — neither is reachable from every
 // environment this runs in, and this way the numbers are reproducible):
 //   PLS/USD  = WPLS/DAI V1 pair reserves (ADDR.PAIR_WPLS_DAI on the site)   at the block
 //   PTGC/USD = PTGC/WPLS main pair reserves x PLS/USD                        at the block
-// Buys are priced at their own block; every buy that has been priced once keeps its numbers
-// forever (cached by tx hash in the previous output), so an hourly run prices only new buys.
+// Buys are priced at the block BEFORE the trade (b.block - 1), the pre-trade market, so a buy
+// is not compared with the pool price its own swap already moved. Every buy that has been
+// priced once keeps its numbers (cached by tx hash in the previous output), so an hourly run
+// prices only new buys. marketAt: "block-1" marks a file priced this way; a file without it
+// is repriced once, then later runs stay incremental.
 // The price line is sampled on a fixed block grid (DAILY_STRIDE / HOURLY_STRIDE blocks) with
 // the real block timestamp on each point; the grid is anchored on the first run and extended
 // forward on every run, so a run normally adds ~1 hourly point and ~0-1 daily points.
@@ -68,6 +71,7 @@ const LIFETIME_LEAD_DAYS = 30; // price line starts this long before the first b
 const CONCURRENCY = 24;
 
 const SCHEMA = 2;   // 2 = multi-wallet (`wallets`, per-buy `wallet`)
+const MARKET_AT = 'block-1';   // Audit VI item 7: market price is the block before the buy
 const GET_RESERVES = '0x0902f1ac';
 
 // ---------------------------------------------------------------- RPC helpers
@@ -161,11 +165,7 @@ export function deriveBuys(txns, transfers, wallet) {
       }
       noPlsPaid++; continue;
     }
-    let refund = 0n;
-    for (const it of (tx.internal_transactions || [])) {
-      if (lc(it.to) === WALLET && it.value && it.value !== '0' && !it.error) refund += BigInt(it.value);
-    }
-    const plsWei = BigInt(tx.value) - refund;
+    const plsWei = BigInt(tx.value);
     buys.push({
       hash: tx.hash,
       block: Number(tx.block_number),
@@ -202,14 +202,17 @@ async function main() {
   buys.sort((a, b) => a.ts - b.ts || a.block - b.block);
   console.log(`buys: ${buys.length} across ${WALLETS.length} wallets (cached ${[...prevBuys.keys()].length})`);
 
-  // ---- price each buy at its own block (cached by hash)
+  // ---- price each buy at the block before the trade (cached by hash)
+  const repriceAll = !(prev && prev.marketAt === MARKET_AT);
+  if (repriceAll) console.log('one-time reprice: cached buys will be priced at block - 1');
   const toPrice = buys.filter(b => {
+    if (repriceAll) return true;
     const p = prevBuys.get(b.hash);
     const same = (x, y) => Math.abs(x - y) <= 1e-8 * Math.max(Math.abs(x), Math.abs(y), 1); // stored values are rounded to 10 sig figs
     return !(p && p.plsUsd > 0 && (b.paidWith ? p.marketUsd > 0 : same(p.pls, b.pls)) && same(p.ptgc, b.ptgc));   // M-13: a token-paid buy has no PLS of its own to compare
   });
-  console.log(`pricing ${toPrice.length} new buys…`);
-  await pmap(toPrice, async (b) => { const p = await pricesAt(b.block); b.plsUsd = p.plsUsd; b.marketUsd = p.ptgcUsd; });
+  console.log(`pricing ${toPrice.length} ${repriceAll ? 'buys' : 'new buys'}…`);
+  await pmap(toPrice, async (b) => { const p = await pricesAt(Math.max(1, b.block - 1)); b.plsUsd = p.plsUsd; b.marketUsd = p.ptgcUsd; });
   for (const b of buys) {
     const p = prevBuys.get(b.hash);
     if (b.plsUsd == null && p) { b.plsUsd = p.plsUsd; b.marketUsd = p.marketUsd; }
@@ -258,8 +261,9 @@ async function main() {
     const now = await pricesAt(head);
     price.latest = { block: head, ts: headTs, ptgcUsd: round(now.ptgcUsd, 6), plsUsd: round(now.plsUsd, 6) };
   } catch (e) {
-    console.error('price line failed, carrying the previous line forward:', e.message);
+    console.error(`::warning::dao-buys: price line failed, carrying the previous line forward: ${e.message}`);
     price.daily = prevPrice.daily || []; price.hourly = prevPrice.hourly || []; price.latest = prevPrice.latest || null;
+    price.carried = true;
   }
 
   const totals = buys.reduce((a, b) => ({ count: a.count + 1, ptgc: a.ptgc + b.ptgc, pls: a.pls + b.pls, usd: a.usd + b.usd }),
@@ -270,6 +274,7 @@ async function main() {
 
   const out = {
     schema: SCHEMA,
+    marketAt: MARKET_AT,
     generatedAt: new Date().toISOString(),
     wallets: WALLETS.map(w => w.addr), token: PTGC, pair: PAIR_PTGC_WPLS, plsPair: PAIR_WPLS_DAI,
     headBlock: head,
