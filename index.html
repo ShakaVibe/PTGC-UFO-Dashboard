@@ -10328,111 +10328,233 @@
         </ShareCardModal>
       );
     };
-    /* ===== The Grays & The Cores — price share card (2026-09-29, Shaka) =====
-       Today's layout kept (RH cores down the left, PTGC + UFO side by side), restyled in the combined family:
-       combined PTGC/UFO logo, glass-strip Grays headers, glowing coins, core rows tinted in each token's own colour,
-       the move as plain coloured text (no pills). Wide 1200×675 / Tall 1080×1350 (Grays on top, cores 2-up below);
-       24H–90D. Gotcha 20: a price or change that did not load is "—", never $0 / 0%. */
+    /* ===== The Grays & The Cores — price share card =====
+       2026-12-29 redesign (approved mockup): dark card with gold corner arc and green light streak,
+       header logo | title + period pill | ptgc-ufo.com + date, neutral core-token table with column
+       heads (RH CORE TOKENS / PRICE / period), PTGC + UFO panels with arc art, gradient symbol and
+       ringed coin, change as triangle + signed %. Wide 1200×675 (cores left) / Tall 1080×1350
+       (Grays on top, cores 2-up below); 24H–90D. Styles are the mockup CSS, scoped to .gc-card.
+       Prices keep the site's short subscript form (Price). Gotcha 20: a price or change that did
+       not load is "—", never $0 / 0%. */
     const GC_CORES=['WPLS','PLSX','INC','HEX','EHEX','PRVX'];
-    const GC_BRAND={WPLS:'140,70,255',PLSX:'40,220,110',INC:'0,235,120',HEX:'255,90,150',EHEX:'120,150,255',PRVX:'200,80,200'};
     const GC_UP='#1FE56B',GC_DN='#FF3B5C';
     const GC_KEY={'24h':'h24','7d':'d7','30d':'d30','90d':'d90'};
     const GC_WIN={'24h':'24H','7d':'7D','30d':'30D','90d':'90D'};
     const GC_LOGO='logos/combined/07_Combined_PTGC_UFO_crop.png';
-    const GC_SHAPES={
-      wide:{W:1200,H:675,padX:42,top:34,bottom:24,coin:160,halo:300,px:54,chg:44,name:28,strip:58,rowLogo:42,rowName:22,rowNameW:68,rowPx:21,rowChg:21,rowPad:'0 10px 0 8px',coreHead:14,coreHead2:13,panelPad:14,foot:14},
-      tall:{W:1080,H:1350,padX:42,top:44,bottom:32,coin:230,halo:420,px:68,chg:54,name:32,strip:58,rowLogo:44,rowName:23,rowNameW:70,rowPx:22,rowChg:22,rowPad:'0 14px 0 10px',coreHead:16,coreHead2:14,panelPad:16,foot:15}
-    };
+    const GC_SHAPES={wide:{W:1200,H:675},tall:{W:1080,H:1350}};
     const GC_FLAT=0.005;   // |move| under half a hundredth prints as a grey 0.00% (flat), not ▲0.00%
-    const GcChange=({c,size})=>{
-      if(c==null||!isFinite(c))return<span style={{fontSize:size,fontWeight:800,color:'rgba(255,255,255,0.35)'}}>{'—'}</span>;
-      if(Math.abs(c)<GC_FLAT)return<span className="tabular-nums" style={{whiteSpace:'nowrap',fontSize:size,fontWeight:800,color:'rgba(255,255,255,0.45)',textShadow:'0 1px 3px rgba(0,0,0,0.7)'}}>0.00%</span>;
-      const up=c>=0;
-      return(
-        <span className="tabular-nums" style={{display:'inline-flex',alignItems:'center',gap:'0.22em',whiteSpace:'nowrap',fontSize:size,fontWeight:800,color:up?GC_UP:GC_DN,textShadow:'0 1px 3px rgba(0,0,0,0.7)'}}>
-          <span style={{fontSize:'1.2em',lineHeight:1}}>{up?'▲':'▼'}</span>{Math.abs(c).toFixed(2)}%
-        </span>
-      );
+    const GC_CSS=`.gc-card{--gold:#E8C044;--lime:#7CFC00;--up:#1FE56B;--dn:#FF3B5C;
+  position:relative;overflow:hidden;flex:none;color:#fff;font-family:'Rajdhani',sans-serif;
+  background:radial-gradient(90% 80% at 50% 0%,#0d1210 0%,#070a09 55%,#050706 100%)}
+.gc-card *{margin:0}
+.gc-card.wide{width:1200px;height:675px;--pad:27px;
+  --logo:72px;--title:41px;--pill:21px;--site:25px;--date:19px;
+  --sym:34px;--symTop:22px;--ruleTop:74px;--rule:246px;--bodyTop:88px;--coin:188px;--big:66px;--chg:46px;--gap1:22px;--gap2:14px;
+  --ct:22px;--cl:17px;--ic:46px;--nm:24px;--pr:24px;--rc:22px;--cwCol:121px}
+.gc-card.tall{width:1080px;height:1350px;--pad:36px;
+  --logo:76px;--title:41px;--pill:21px;--site:24px;--date:19px;
+  --sym:50px;--symTop:32px;--ruleTop:106px;--rule:360px;--bodyTop:112px;--coin:296px;--big:88px;--chg:64px;--gap1:34px;--gap2:22px;
+  --ct:23px;--cl:18px;--ic:58px;--nm:27px;--pr:27px;--rc:26px;--cwCol:143px}
+.gc-bg{position:absolute;inset:0;width:100%;height:100%}
+.gc-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* header */
+.gc-head{position:absolute;left:52px;right:calc(var(--pad) + 5px);top:28px;height:74px;display:flex;align-items:center;white-space:nowrap}
+.tall .gc-head{left:44px;top:32px}
+.gc-logo{width:var(--logo);height:var(--logo);display:block}
+.gc-sep{width:1px;height:38px;background:rgba(255,255,255,.55);margin:0 20px}
+.gc-sep.r{margin:0 18px 0 auto}
+.gc-title{font-size:var(--title);font-weight:700;letter-spacing:.055em;line-height:1}
+.gc-pill{margin-left:22px;height:32px;padding:1px 16px 0;border-radius:16px;display:inline-flex;align-items:center;gap:.3em;
+  font-size:var(--pill);font-weight:700;letter-spacing:.05em;color:#10160a;background:linear-gradient(90deg,#F8E69A,#E8D45A 38%,#A8F03A 78%,#7CFC00)}
+.gc-site{text-align:right}
+.gc-site strong{display:block;font:700 var(--site)/1.3 'Orbitron',sans-serif;background:linear-gradient(90deg,#F2D36B,#E8C044 35%,#A8F03A 68%,#7CFC00);-webkit-background-clip:text;background-clip:text;color:transparent}
+.gc-site time{display:block;margin-top:3px;font-size:var(--date);line-height:1;font-weight:500;letter-spacing:.05em;color:rgba(255,255,255,.85)}
+
+/* layout */
+.gc-main{position:absolute;left:var(--pad);right:var(--pad);top:122px;bottom:62px;display:flex;gap:14px}
+.gc-main>.gc-gray,.gc-pair>.gc-gray{flex:1;min-width:0}
+.tall .gc-main{top:132px;bottom:58px;flex-direction:column;gap:18px}
+.gc-pair{flex:1;min-height:0;display:flex;gap:18px}
+
+/* core tokens */
+.gc-cores{flex:none;width:437px;padding:0 11px 13px;display:flex;flex-direction:column;border-radius:20px;border:1px solid rgba(255,255,255,.24);
+  background:linear-gradient(180deg,#121615,#0a0d0c 40%,#080b0a)}
+.tall .gc-cores{width:auto;padding:0 14px 15px}
+.gc-heads{height:56px;flex:none;display:grid;grid-template-columns:minmax(0,1fr);align-items:center}
+.gc-ch,.gc-row{display:grid;grid-template-columns:auto 1fr var(--cwCol);align-items:center;column-gap:14px;padding:0 13px}
+.gc-ct{font-size:var(--ct);font-weight:700;letter-spacing:.07em;white-space:nowrap}
+.gc-cp,.gc-cw{font-size:var(--cl);font-weight:700;letter-spacing:.06em;color:rgba(255,255,255,.62);text-align:right}
+.gc-rows{flex:1;min-height:0;display:grid;grid-auto-rows:1fr;gap:8px}
+.gc-row{grid-template-columns:var(--ic) auto 1fr var(--cwCol);border-radius:13px;border:1px solid rgba(255,255,255,.1);background:linear-gradient(180deg,#151918,#0e1110)}
+.gc-ch{border:1px solid transparent}
+.tall .gc-heads{height:60px;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px}
+.tall .gc-rows{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:92px;gap:10px 12px;flex:none}
+.gc-ic{width:var(--ic);height:var(--ic);border-radius:50%;display:grid;place-items:center;background:#0a0e0c;font-size:calc(var(--ic)*.5);font-weight:700;box-shadow:0 0 0 1.5px rgba(var(--b),.75),0 0 14px 1px rgba(var(--b),.5)}
+.gc-ic:not(:has(img))::after{content:attr(data-l)}
+.gc-ic img{width:100%;height:100%;display:block;object-fit:contain;border-radius:50%}
+.ic-WPLS{--b:140,70,255}.ic-PLSX{--b:40,220,110}.ic-INC{--b:0,235,120}.ic-HEX{--b:255,90,150}.ic-EHEX{--b:120,150,255}.ic-PRVX{--b:200,80,200}
+.ic-PLSX img,.ic-PRVX img{width:70%;height:70%;border-radius:0}
+.ic-INC img{width:84%;height:84%;border-radius:0}
+.gc-nm{font-size:var(--nm);font-weight:700;letter-spacing:.02em}
+.gc-pr{font-size:var(--pr);font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.gc-card sub{font-size:.6em;line-height:0;position:relative;bottom:-.25em;vertical-align:baseline;opacity:.7}
+.gc-none{color:rgba(255,255,255,.4)}
+
+/* change: triangle + signed % */
+.gc-chg{display:flex;align-items:center;justify-content:center;gap:.28em;line-height:1;white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums}
+.gc-chg b{font-weight:inherit}
+.gc-tri{width:.86em;height:.73em;flex:none;fill:currentColor}
+.gc-chg.up{color:var(--up)}.gc-chg.dn{color:var(--dn)}.gc-chg.dn .gc-tri{transform:rotate(180deg)}
+.gc-chg.flat{color:rgba(255,255,255,.55)}.gc-chg.none{color:rgba(255,255,255,.4)}
+.gc-row .gc-chg{font-size:var(--rc);justify-content:flex-end}
+.gc-row .gc-chg b{min-width:3em;text-align:right}
+.gc-row .gc-chg.long b{min-width:0}
+.gc-row .gc-chg.long{font-size:calc(var(--rc)*.82)}
+.gc-body .gc-chg{font-size:var(--chg);height:var(--chg);margin-top:var(--gap2)}
+.gc-body .gc-chg.long{font-size:calc(var(--chg)*.8);height:var(--chg)}
+
+/* PTGC / UFO panels */
+.gc-gray{position:relative;overflow:hidden;border-radius:20px;border:2px solid transparent;text-align:center}
+.gc-gray.gold{--c:232,192,68;background:linear-gradient(180deg,#392c0e 0%,#221a09 40%,#110d05 74%,#1c1507 100%) padding-box,linear-gradient(170deg,#FFE9A0,#E8C044 30%,#8f6c1d 62%,#E8C044) border-box}
+.gc-gray.lime{--c:124,252,0;background:linear-gradient(180deg,#143204 0%,#0c2003 38%,#061002 72%,#0c1f03 100%) padding-box,linear-gradient(170deg,#D8FF9A,#7CFC00 30%,#3f8f08 62%,#9DFF3A) border-box}
+.gc-arcs{position:absolute;inset:0;width:100%;height:100%}
+.gc-arcs .ln{fill:none;stroke-width:1.8}.gc-arcs .thin{stroke-width:1.2}.gc-arcs .ln.wide{stroke-width:8;opacity:.2}
+.gc-sym{position:absolute;left:0;right:0;top:var(--symTop);font:900 var(--sym)/1 'Orbitron',sans-serif;letter-spacing:.05em;-webkit-background-clip:text!important;background-clip:text!important;color:transparent}
+.gold .gc-sym{background:linear-gradient(180deg,#FFF0B8,#E8C044 55%,#C4952B)}
+.lime .gc-sym{background:linear-gradient(180deg,#E4FFBE,#9DFF3A 45%,#6BDD00)}
+.gc-rule{position:absolute;left:50%;top:var(--ruleTop);width:var(--rule);height:2px;margin-left:calc(var(--rule)/-2);background:radial-gradient(closest-side,#fff8d8,rgb(var(--c)) 30%,rgba(var(--c),0))}
+.gc-rule::after{content:'';position:absolute;inset:-9px 20%;background:radial-gradient(closest-side,rgba(var(--c),.4),rgba(var(--c),0))}
+.gc-body{position:absolute;left:0;right:0;top:var(--bodyTop);bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.gc-coin{position:relative;width:var(--coin);height:var(--coin);border-radius:50%;display:grid;place-items:center;font:900 calc(var(--coin)*.2)/1 'Orbitron',sans-serif;color:rgb(var(--c));
+  background:#0a1118;box-shadow:0 0 0 2px rgba(var(--c),1),0 0 0 4px #fffbe0,0 0 26px 6px rgba(var(--c),.62),0 0 84px 16px rgba(var(--c),.34)}
+.gc-coin:not(:has(img))::after{content:attr(data-l)}
+.gc-coin img{width:100%;height:100%;display:block;border-radius:50%}
+.lime .gc-coin img{transform:scale(1.04)}
+.gc-big{margin-top:var(--gap1);max-width:100%;font-size:var(--big);line-height:1;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* site resets: Tailwind preflight sets line-height 1.5 on <html>; the mockup page uses the browser default */
+.gc-card{line-height:normal}
+`;
+    const GcTri=()=><svg className="gc-tri" viewBox="0 0 20 17" aria-hidden="true"><path d="M10 0L20 17H0Z"/></svg>;
+    const GcChange=({c})=>{
+      if(c==null||!isFinite(c))return<span className="gc-chg none">{'\u2014'}</span>;
+      if(Math.abs(c)<GC_FLAT)return<span className="gc-chg flat">0.00%</span>;
+      const up=c>=0,t=(up?'+':'\u2212')+Math.abs(c).toFixed(2)+'%';
+      return<span className={'gc-chg '+(up?'up':'dn')+(t.length>8?' long':'')}><GcTri/><b>{t}</b></span>;
     };
-    const GcPrice=({p})=>p>0?<Price p={p}/>:<span style={{color:'rgba(255,255,255,0.35)'}}>{'—'}</span>;
-    const GcMetalEdge=({r,grad,w})=>(
-      <div aria-hidden="true" style={{position:'absolute',inset:0,borderRadius:r,border:`${w}px solid transparent`,background:`linear-gradient(#0000,#0000) padding-box, ${grad} border-box`,WebkitMask:'linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0)',WebkitMaskComposite:'xor',maskComposite:'exclude',pointerEvents:'none'}}></div>
+    const GcPrice=({p})=>p>0?<Price p={p}/>:<span className="gc-none">{'\u2014'}</span>;
+    const GcBackdrop=({tall})=>tall?(
+      <svg className="gc-bg" viewBox="0 0 1080 1350" aria-hidden="true">
+        <defs>
+          <radialGradient id="gcrb4a" gradientUnits="userSpaceOnUse" cx="6" cy="14" r="120"><stop offset="0" stopColor="#E8C044" stopOpacity=".5"/><stop offset="1" stopColor="#E8C044" stopOpacity=".08"/></radialGradient>
+          <linearGradient id="gcrb4b" gradientUnits="userSpaceOnUse" x1="0" y1="54" x2="112" y2="0"><stop offset="0" stopColor="#FFE9A0"/><stop offset=".45" stopColor="#E8C044"/><stop offset="1" stopColor="#E8C044" stopOpacity=".15"/></linearGradient>
+          <linearGradient id="gcrb4c" gradientUnits="userSpaceOnUse" x1="650" y1="1350" x2="1080" y2="1295"><stop offset="0" stopColor="#7CFC00" stopOpacity="0"/><stop offset=".55" stopColor="#A8E83A" stopOpacity=".5"/><stop offset=".83" stopColor="#FFF6B0"/><stop offset="1" stopColor="#A8FF4A" stopOpacity=".7"/></linearGradient>
+          <radialGradient id="gcrb4d" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(1006 1310) rotate(-13) scale(170 30)"><stop offset="0" stopColor="#C8F04A" stopOpacity=".6"/><stop offset=".4" stopColor="#7CFC00" stopOpacity=".16"/><stop offset="1" stopColor="#7CFC00" stopOpacity="0"/></radialGradient>
+          <linearGradient id="gcrb4e" gradientUnits="userSpaceOnUse" x1="680" y1="1350" x2="1080" y2="1350"><stop offset="0" stopColor="#7CFC00" stopOpacity="0"/><stop offset="1" stopColor="#7CFC00" stopOpacity=".13"/></linearGradient>
+        </defs>
+        <path d="M0 0H104C66 14 28 32 0 56Z" fill="url(#gcrb4a)"/>
+        <path d="M0 56C28 32 66 14 104 0" fill="none" stroke="#E8C044" strokeOpacity=".22" strokeWidth="7"/>
+        <path d="M0 56C28 32 66 14 104 0" fill="none" stroke="url(#gcrb4b)" strokeWidth="2"/>
+        <path d="M730 1350C850 1330 970 1314 1080 1290V1350Z" fill="url(#gcrb4e)"/>
+        <path d="M560 1350C720 1324 910 1284 1080 1228" fill="none" stroke="#A8E83A" strokeOpacity=".13" strokeWidth="1.2"/>
+        <rect x="780" y="1200" width="300" height="150" fill="url(#gcrb4d)"/>
+        <path d="M730 1350C850 1330 970 1314 1080 1290" fill="none" stroke="url(#gcrb4c)" strokeWidth="2"/>
+      </svg>
+    ):(
+      <svg className="gc-bg" viewBox="0 0 1200 675" aria-hidden="true">
+        <defs>
+          <radialGradient id="gcrb1a" gradientUnits="userSpaceOnUse" cx="6" cy="14" r="120"><stop offset="0" stopColor="#E8C044" stopOpacity=".5"/><stop offset="1" stopColor="#E8C044" stopOpacity=".08"/></radialGradient>
+          <linearGradient id="gcrb1b" gradientUnits="userSpaceOnUse" x1="0" y1="54" x2="112" y2="0"><stop offset="0" stopColor="#FFE9A0"/><stop offset=".45" stopColor="#E8C044"/><stop offset="1" stopColor="#E8C044" stopOpacity=".15"/></linearGradient>
+          <linearGradient id="gcrb1c" gradientUnits="userSpaceOnUse" x1="770" y1="675" x2="1200" y2="620"><stop offset="0" stopColor="#7CFC00" stopOpacity="0"/><stop offset=".55" stopColor="#A8E83A" stopOpacity=".5"/><stop offset=".83" stopColor="#FFF6B0"/><stop offset="1" stopColor="#A8FF4A" stopOpacity=".7"/></linearGradient>
+          <radialGradient id="gcrb1d" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(1126 635) rotate(-13) scale(170 30)"><stop offset="0" stopColor="#C8F04A" stopOpacity=".6"/><stop offset=".4" stopColor="#7CFC00" stopOpacity=".16"/><stop offset="1" stopColor="#7CFC00" stopOpacity="0"/></radialGradient>
+          <linearGradient id="gcrb1e" gradientUnits="userSpaceOnUse" x1="800" y1="675" x2="1200" y2="675"><stop offset="0" stopColor="#7CFC00" stopOpacity="0"/><stop offset="1" stopColor="#7CFC00" stopOpacity=".13"/></linearGradient>
+        </defs>
+        <path d="M0 0H104C66 14 28 32 0 56Z" fill="url(#gcrb1a)"/>
+        <path d="M0 56C28 32 66 14 104 0" fill="none" stroke="#E8C044" strokeOpacity=".22" strokeWidth="7"/>
+        <path d="M0 56C28 32 66 14 104 0" fill="none" stroke="url(#gcrb1b)" strokeWidth="2"/>
+        <path d="M850 675C970 655 1090 639 1200 615V675Z" fill="url(#gcrb1e)"/>
+        <path d="M680 675C840 649 1030 609 1200 553" fill="none" stroke="#A8E83A" strokeOpacity=".13" strokeWidth="1.2"/>
+        <rect x="900" y="525" width="300" height="150" fill="url(#gcrb1d)"/>
+        <path d="M850 675C970 655 1090 639 1200 615" fill="none" stroke="url(#gcrb1c)" strokeWidth="2"/>
+      </svg>
     );
-    const GcCoreRow=({z,name,d,k})=>{
-      const b=GC_BRAND[name];
+    const GcArcs=({sym,tall})=>{
+      const gold=sym==='PTGC',id='gcra'+(tall?'t':'w')+sym;
+      const hi=gold?'#F6D778':'#B6FF5C',base=gold?'#E8C044':'#7CFC00';
+      const P=tall?{vb:'0 0 495 756',fy:232.4,fr:305.7,gx:381.4,gy:756,gsx:196.5,gsy:71.3,
+          top:'M0 0H334.9V142.5C174.7 148.7 72.8 189.0 0 257.2Z',arc1:'M0 257.2C72.8 189.0 174.7 148.7 334.9 142.5',
+          arc2:'M495 353.2C448.4 405.9 401.8 440.0 337.8 467.9',glow:'M203.8 756V588.7H495V690.9C460.1 718.8 422.2 740.5 375.6 756Z',arc3:'M375.6 756C422.2 740.5 460.1 718.8 495 687.8'}
+        :{vb:'0 0 340 488',fy:150.0,fr:210.0,gx:262.0,gy:488,gsx:135.0,gsy:46.0,
+          top:'M0 0H230.0V92.0C120.0 96.0 50.0 122.0 0 166.0Z',arc1:'M0 166.0C50.0 122.0 120.0 96.0 230.0 92.0',
+          arc2:'M340 228.0C308.0 262.0 276.0 284.0 232.0 302.0',glow:'M140.0 488V380.0H340V446.0C316.0 464.0 290.0 478.0 258.0 488Z',arc3:'M258.0 488C290.0 478.0 316.0 464.0 340 444.0'};
       return(
-        <div style={{position:'relative',display:'flex',alignItems:'center',gap:12,minHeight:0,padding:z.rowPad,borderRadius:14,background:`linear-gradient(90deg,rgba(${b},0.22) 0%,rgba(${b},0.06) 38%,rgba(255,255,255,0.03) 100%)`,border:'1px solid rgba(255,255,255,0.09)'}}>
-          <img src={CORE_LOGOS[name]} alt="" style={{width:z.rowLogo,height:z.rowLogo,borderRadius:'50%',objectFit:'cover',flexShrink:0,boxShadow:`0 0 0 2px rgba(${b},0.85), 0 0 20px 4px rgba(${b},0.8)`}}/>
-          <span style={{fontSize:z.rowName,fontWeight:700,width:z.rowNameW,flexShrink:0,color:'#fff'}}>{name}</span>
-          <span className="tabular-nums" style={{flex:1,minWidth:0,fontSize:z.rowPx,fontWeight:600,color:'rgba(255,255,255,0.92)',whiteSpace:'nowrap'}}><GcPrice p={d?.price}/></span>
-          <GcChange c={d?.changes?.[k]} size={z.rowChg}/>
-        </div>
+        <svg className="gc-arcs" viewBox={P.vb} preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id={id+'a'} x1="0" y1="1" x2="1" y2="0"><stop offset="0" stopColor={hi}/><stop offset=".45" stopColor={base} stopOpacity=".45"/><stop offset="1" stopColor={base} stopOpacity="0"/></linearGradient>
+            <linearGradient id={id+'b'} x1="1" y1="0" x2="0" y2="1"><stop offset="0" stopColor={hi} stopOpacity=".85"/><stop offset=".5" stopColor={base} stopOpacity=".35"/><stop offset="1" stopColor={base} stopOpacity="0"/></linearGradient>
+            <linearGradient id={id+'c'} x1="0" y1="1" x2="1" y2="0"><stop offset="0" stopColor={hi} stopOpacity=".9"/><stop offset="1" stopColor={base} stopOpacity="0"/></linearGradient>
+            <radialGradient id={id+'f'} gradientUnits="userSpaceOnUse" cx="0" cy={P.fy} r={P.fr}><stop offset="0" stopColor={base} stopOpacity=".46"/><stop offset=".55" stopColor={base} stopOpacity=".13"/><stop offset="1" stopColor={base} stopOpacity="0"/></radialGradient>
+            <radialGradient id={id+'g'} gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform={`translate(${P.gx} ${P.gy}) scale(${P.gsx} ${P.gsy})`}><stop offset="0" stopColor={hi} stopOpacity=".5"/><stop offset=".35" stopColor={base} stopOpacity=".16"/><stop offset="1" stopColor={base} stopOpacity="0"/></radialGradient>
+          </defs>
+          <path d={P.top} fill={'url(#'+id+'f)'}/>
+          <path className="ln wide" d={P.arc1} stroke={'url(#'+id+'a)'}/>
+          <path className="ln" d={P.arc1} stroke={'url(#'+id+'a)'}/>
+          <path className="ln wide" d={P.arc2} stroke={'url(#'+id+'b)'}/>
+          <path className="ln thin" d={P.arc2} stroke={'url(#'+id+'b)'}/>
+          <path d={P.glow} fill={'url(#'+id+'g)'}/>
+          <path className="ln thin" d={P.arc3} stroke={'url(#'+id+'c)'}/>
+        </svg>
       );
     };
-    const GcCores=({z,cores,k,win,tall})=>(
-      <div style={{position:'relative',display:'flex',flexDirection:'column',flexShrink:0,width:tall?'auto':392,borderRadius:22,padding:z.panelPad,background:'linear-gradient(180deg,rgba(12,14,10,0.88),rgba(6,8,6,0.92))',boxShadow:'inset 0 1px 0 rgba(255,255,255,0.1), 0 18px 40px -18px rgba(0,0,0,0.9)'}}>
-        <GcMetalEdge r={22} w={1} grad="linear-gradient(180deg,rgba(255,255,255,0.3),rgba(255,255,255,0.06) 60%,rgba(255,255,255,0.16))"/>
-        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:tall?'0 4px 12px':'0 4px 10px'}}>
-          <span style={{fontSize:z.coreHead,letterSpacing:'0.2em',fontWeight:700,color:'rgba(255,255,255,0.78)'}}>{'\u{1F48E}'} RH CORE TOKENS</span>
-          <span style={{fontSize:z.coreHead2,letterSpacing:'0.14em',fontWeight:700,color:'rgba(255,255,255,0.4)'}}>PRICE {'·'} {win}</span>
-        </div>
-        <div style={tall?{display:'grid',gridTemplateColumns:'1fr 1fr',gridAutoRows:92,gap:10}:{flex:1,display:'grid',gridTemplateRows:'repeat(6,1fr)',gap:8,minHeight:0}}>
-          {GC_CORES.map(n=><GcCoreRow key={n} z={z} name={n} d={cores?.[n]} k={k}/>)}
-        </div>
+    const GcCoreRow=({name,d,k})=>(
+      <div className="gc-row">
+        <span className={'gc-ic ic-'+name} data-l={name[0]}><img src={CORE_LOGOS[name]} alt="" onError={e=>e.currentTarget.remove()}/></span>
+        <span className="gc-nm">{name}</span>
+        <span className="gc-pr"><GcPrice p={d?.price}/></span>
+        <GcChange c={d?.changes?.[k]}/>
       </div>
     );
-    const GcGray=({z,sym,d,k})=>{
-      const gold=sym==='PTGC',rgb=gold?'232,192,68':'124,252,0';
-      const edge=gold?'linear-gradient(160deg,#FFF3C4,#E8C044 35%,#8a6418 65%,#F5D97A)':'linear-gradient(160deg,#EFFFD8,#9DFF3A 35%,#357a12 65%,#B8FF6A)';
-      const line=gold?'linear-gradient(90deg,rgba(0,0,0,0),#F5D97A,rgba(0,0,0,0))':'linear-gradient(90deg,rgba(0,0,0,0),#B8FF6A,rgba(0,0,0,0))';
+    const GcHead=({win,label})=>(
+      <div className="gc-ch"><span className="gc-ct">{label?'RH CORE TOKENS':''}</span><span className="gc-cp">PRICE</span><span className="gc-cw">{win}</span></div>
+    );
+    const GcCores=({cores,k,win,tall})=>(
+      <section className="gc-cores">
+        <div className="gc-heads"><GcHead win={win} label/>{tall&&<GcHead win={win}/>}</div>
+        <div className="gc-rows">{GC_CORES.map(n=><GcCoreRow key={n} name={n} d={cores?.[n]} k={k}/>)}</div>
+      </section>
+    );
+    const GcGray=({sym,d,k,tall})=>{
+      const gold=sym==='PTGC';
       return(
-        <div style={{position:'relative',overflow:'hidden',flex:1,minWidth:0,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',paddingTop:z.strip,textAlign:'center',borderRadius:22,background:`linear-gradient(180deg,rgba(${rgb},0.22) 0%,rgba(${rgb},0.08) 40%,rgba(4,6,4,0.9) 100%)`,boxShadow:`inset 0 1px 0 rgba(255,255,255,0.2), 0 16px 40px -16px rgba(0,0,0,0.95), 0 0 40px -18px rgba(${rgb},0.9)`}}>
-          <GcMetalEdge r={22} w={2} grad={edge}/>
-          <div style={{position:'absolute',left:0,right:0,top:0,height:z.strip,display:'flex',alignItems:'center',justifyContent:'center',background:'linear-gradient(180deg,rgba(255,255,255,0.07),rgba(0,0,0,0.35))'}}>
-            <span className={`font-orbitron ${gold?'metallic-gold':'metallic-green'}`} style={{fontSize:z.name,fontWeight:900,letterSpacing:'0.24em',lineHeight:1,paddingLeft:'0.24em'}}>{sym}</span>
-            <div aria-hidden="true" style={{position:'absolute',left:0,right:0,bottom:0,height:2,background:line,boxShadow:`0 0 12px rgba(${rgb},0.9)`}}></div>
+        <section className={'gc-gray '+(gold?'gold':'lime')}>
+          <GcArcs sym={sym} tall={tall}/>
+          <h3 className="gc-sym">{sym}</h3><div className="gc-rule"></div>
+          <div className="gc-body">
+            <div className="gc-coin" data-l={sym}><img src={TOKENS[sym].logo} alt={sym} onError={e=>e.currentTarget.remove()}/></div>
+            <div className="gc-big"><GcPrice p={d?.price}/></div>
+            <GcChange c={d?.changes?.[k]}/>
           </div>
-          <div style={{position:'relative'}}>
-            <div aria-hidden="true" style={{position:'absolute',left:'50%',top:'50%',width:z.halo,height:z.halo,margin:`${-z.halo/2}px 0 0 ${-z.halo/2}px`,borderRadius:'50%',background:`radial-gradient(circle, rgba(${rgb},0.7) 0%, rgba(${rgb},0.25) 45%, rgba(0,0,0,0) 68%)`}}></div>
-            <div style={{position:'relative',width:z.coin,height:z.coin,filter:`drop-shadow(0 0 18px rgba(${rgb},0.95)) drop-shadow(0 0 44px rgba(${rgb},0.55))`}}>
-              <img src={TOKENS[sym].logo} alt={sym} style={{width:z.coin,height:z.coin,borderRadius:'50%',objectFit:'contain',boxShadow:`0 0 0 3px rgba(255,255,255,0.9), 0 0 0 6px rgba(${rgb},0.25), 0 0 40px rgba(${rgb},0.7)`}}/>
-            </div>
-          </div>
-          <div className="tabular-nums" style={{position:'relative',maxWidth:'94%',overflow:'hidden',textOverflow:'ellipsis',fontSize:z.px,fontWeight:700,color:'#fff',lineHeight:1.05,marginTop:22,whiteSpace:'nowrap',textShadow:'0 2px 12px rgba(0,0,0,0.9)'}}><GcPrice p={d?.price}/></div>
-          <div style={{position:'relative',marginTop:16}}><GcChange c={d?.changes?.[k]} size={z.chg}/></div>
-        </div>
+        </section>
       );
     };
     const GraysCoresSocialCard=({cores,grays,period,shape='wide'})=>{
       const z=GC_SHAPES[shape]||GC_SHAPES.wide,tall=shape==='tall';
       const k=GC_KEY[period]||'h24',win=GC_WIN[period]||'24H';
       const today=new Date().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
-      const grayRow=<><GcGray z={z} sym="PTGC" d={grays?.ptgc} k={k}/><GcGray z={z} sym="UFO" d={grays?.ufo} k={k}/></>;
+      const grayRow=<><GcGray sym="PTGC" d={grays?.ptgc} k={k} tall={tall}/><GcGray sym="UFO" d={grays?.ufo} k={k} tall={tall}/></>;
       return(
-        <div className="relative overflow-hidden text-white" style={{width:z.W,height:z.H,background:'#050704',fontFamily:"'Rajdhani',sans-serif"}}>
-          <CvgBackdrop W={z.W} H={z.H} tall={tall}/>
-          <div style={{position:'absolute',left:z.padX,right:z.padX,top:z.top,bottom:z.bottom,display:'flex',flexDirection:'column'}}>
-            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
-              <div style={{display:'flex',alignItems:'center',gap:14,minWidth:0}}>
-                <img src={GC_LOGO} alt="" style={{height:66,width:66,margin:'-6px 0',flexShrink:0,filter:'drop-shadow(0 0 12px rgba(200,220,80,0.55))'}}/>
-                <div style={{display:'flex',alignItems:'center',gap:14,fontSize:32,fontWeight:700,letterSpacing:'0.16em',lineHeight:1,whiteSpace:'nowrap'}}>
-                  <span style={{color:'#fff',textShadow:'0 2px 10px rgba(0,0,0,0.6)'}}>THE GRAYS &amp; THE CORES</span>
-                  <span style={{fontSize:'0.6em',letterSpacing:'0.14em',color:'#10160a',background:CVG_GG,padding:'0.28em 0.7em 0.22em',borderRadius:999,boxShadow:'0 0 16px rgba(200,220,80,0.45)'}}>{win} PRICE</span>
-                </div>
-              </div>
-              <div style={{textAlign:'right',flexShrink:0}}>
-                <div className="font-orbitron gold-green-text" style={{fontSize:24,fontWeight:700,lineHeight:1}}>ptgc-ufo.com</div>
-                <div className="tabular-nums" style={{marginTop:8,fontSize:13,letterSpacing:'0.08em',color:'rgba(255,255,255,0.78)'}}>{today}</div>
-              </div>
-            </div>
-            {tall?<>
-              <div style={{flex:1,display:'flex',gap:18,marginTop:24,minHeight:0}}>{grayRow}</div>
-              <div style={{marginTop:20}}><GcCores z={z} cores={cores} k={k} win={win} tall/></div>
-            </>:
-              <div style={{flex:1,display:'flex',gap:18,marginTop:18,minHeight:0}}><GcCores z={z} cores={cores} k={k} win={win}/>{grayRow}</div>}
-            <div style={{marginTop:tall?14:12,textAlign:'center',fontSize:z.foot,letterSpacing:'0.2em',fontWeight:700,color:'rgba(255,255,255,0.5)'}}>RH CORES {'·'} WPLS {'·'} PLSX {'·'} INC {'·'} HEX {'·'} eHEX {'·'} PRVX</div>
-          </div>
-        </div>
+        <article className={'gc-card '+(tall?'tall':'wide')} style={{width:z.W,height:z.H}}>
+          <style>{GC_CSS}</style>
+          <GcBackdrop tall={tall}/>
+          <header className="gc-head">
+            <img className="gc-logo" src={GC_LOGO} alt="PTGC UFO"/><i className="gc-sep"></i>
+            <h2 className="gc-title">THE GRAYS &amp; THE CORES</h2><span className="gc-pill"><span>{win}</span> PRICE</span>
+            <i className="gc-sep r"></i><div className="gc-site"><strong>ptgc-ufo.com</strong><time>{today}</time></div>
+          </header>
+          {tall?
+            <div className="gc-main"><div className="gc-pair">{grayRow}</div><GcCores cores={cores} k={k} win={win} tall/></div>:
+            <div className="gc-main"><GcCores cores={cores} k={k} win={win}/>{grayRow}</div>}
+        </article>
       );
     };
     const GraysCoresSocialModal=({cores,grays,period,setPeriod,onClose})=>{
