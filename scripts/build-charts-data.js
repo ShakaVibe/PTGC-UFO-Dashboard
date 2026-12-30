@@ -32,7 +32,7 @@ const OUT_PATH = path.join(__dirname, '..', 'data', 'charts-data.json');
 /* Token CONTRACT addresses (dexAddr in charts.html). pair = a known main pool. */
 const TOKENS = [
   { sym: 'PTGC', addr: '0x94534EeEe131840b1c0F61847c572228bdfDDE93', pair: '0xf5A89A6487D62df5308CDDA89c566C5B5ef94C11' },
-  { sym: 'UFO',  addr: '0x49eD499433Bee42DD34C169470feF2C8f9fAe6e6', pair: '0xE221e6fC30e5787F0d551f980B4da1055D832A03' }, // MIGRATION: new contract + UFO/WPLS pool
+  { sym: 'UFO',  addr: '0x49eD499433Bee42DD34C169470feF2C8f9fAe6e6', pair: '0xE221e6fC30e5787F0d551f980B4da1055D832A03', pin: true }, // MIGRATION: new contract + UFO/WPLS pool
   { sym: 'WPLS', addr: '0xA1077a294dDE1B09bB078844df40758a5D0f9a27', pair: null },
   { sym: 'PLSX', addr: '0x95B303987A60C71504D99Aa1b13B4DA07b0790ab', pair: '0x1b45b9148791d3a104184Cd5DFE5CE57193a3ee9' },
   { sym: 'HEX',  addr: '0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39', pair: '0xf1F4ee610b2bAbB05C635F726eF8B0C568c8dc65' },
@@ -185,8 +185,47 @@ function clean(rows) {
 
 const spanDays = (s) => (s && s.length >= 2 ? Math.round((s[s.length - 1][0] - s[0][0]) / 86400000) : 0);
 
-async function buildToken(token) {
+async function buildToken(token, previous) {
   console.log(`\n${token.sym} (${token.addr})`);
+  if (token.pin) {
+    // Same main pool as the live price in charts.html; never switch to another pool.
+    // The token is this pool's base. A failed or empty fetch keeps the previous pinned series.
+    const pool = `${token.pair.toLowerCase()} (base)`;
+    const hasPrev = !!(previous && Array.isArray(previous.series) && previous.series.length >= 2);
+    const samePinned = hasPrev && String(previous.pool || '').toLowerCase() === pool;
+    const day = (ts) => Math.round(ts / 86400000);
+    let s = null;
+    try {
+      const rows = await fetchDaily('pool', token.pair.toLowerCase(), 'base');
+      s = clean(rows);
+      if (samePinned && rows && rows.length) {
+        // Fresh values win; keep previously published days that this fetch did not return.
+        const fresh = new Map();
+        for (const [ts, price] of rows) if (price > 0 && !fresh.has(day(ts))) fresh.set(day(ts), [ts, price]);
+        if (fresh.size) {
+          const merged = new Map(previous.series.map(([ts, price]) => [day(ts), [ts, price]]));
+          for (const [d, pt] of fresh) merged.set(d, pt);
+          s = clean([...merged.values()]);
+        }
+      }
+    } catch (e) { console.warn(`  pinned-pool ohlcv failed: ${e.message}`); }
+    if (s && hasPrev && !samePinned) {
+      // First pinned build replaces another pool: require nearly the same start, and allow 2 quiet days at the end.
+      const cutoff = Date.now() - (RANGE_DAYS + 2) * 86400000;
+      const before = previous.series.filter(([ts]) => ts >= cutoff);
+      if (before.length) {
+        const startLate = day(s[0][0]) - day(before[0][0]);
+        const endEarly = day(before[before.length - 1][0]) - day(s[s.length - 1][0]);
+        if (startLate > 1 || endEarly > 2) {
+          console.warn(`  pinned-pool series is short (${s.length} candles)`);
+          s = null;
+        }
+      }
+    }
+    if (!s) { console.warn(`  ✗ no usable pinned series for ${token.sym}`); return null; }
+    console.log(`  ✓ ${s.length} candles, span ${spanDays(s)}d (${new Date(s[0][0]).toISOString().slice(0,10)} → ${new Date(s[s.length-1][0]).toISOString().slice(0,10)}) via ${pool}`);
+    return { source: 'coingecko', pool, points: s.length, span: spanDays(s), series: s };
+  }
   const attempts = [];
 
   // 1) Paid token-address endpoint — auto-selects the most-liquid pool, side handled.
@@ -245,7 +284,7 @@ async function buildMajor(m) {
   const tokens = {};
   for (const t of TOKENS) {
     try {
-      const built = await buildToken(t);
+      const built = await buildToken(t, prev[t.sym]);
       if (built) tokens[t.sym] = built;
       else if (prev[t.sym]) { tokens[t.sym] = { ...prev[t.sym], carriedForward: true }; console.warn(`::warning::charts ${t.sym} carried forward — kept the previous series`); }
     } catch (e) {
