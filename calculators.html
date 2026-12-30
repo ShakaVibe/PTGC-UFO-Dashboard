@@ -397,13 +397,16 @@
     const fmtDollarCompact=(n)=>{if(n==null||isNaN(n))return'\u2014';const a=Math.abs(n);if(a>=1e9)return'$'+(n/1e9).toFixed(2)+'B';if(a>=1e6)return'$'+(n/1e6).toFixed(2)+'M';if(a>=1e4){const k=(n/1e3).toFixed(2);if(Math.abs(Number(k))<1000)return'$'+k+'K';return'$'+(n/1e6).toFixed(2)+'M';}return fmtDollar(n);};   // calc4: $999,996 -> $1.00M, never $1000.00K
     const fmtAbbr=n=>{if(n==null||isNaN(n))return'\u2014';const num=Number(n);if(!isFinite(num))return'\u2014';if(num<0)return'-'+fmtAbbr(-num);if(num>=999.995e9)return(num/1e12).toFixed(2)+'T';if(num>=999.995e6)return(num/1e9).toFixed(2)+'B';if(num>=999.995e3)return(num/1e6).toFixed(2)+'M';if(num>=999.995)return(num/1e3).toFixed(2)+'K';return Math.floor(num).toLocaleString('en-US')};   // Audit IV e36: index's a67 bands (999,999 → 1.00M, never 1000.00K); negatives / Infinity
     const fmtPrice=p=>{if(!p||isNaN(p)||p===0)return'\u2014';if(p>=1)return'$'+p.toFixed(2);if(p>=0.0001)return'$'+p.toFixed(6);const s=p.toExponential(4),[m,e]=s.split('e'),exp=Math.abs(parseInt(e));return{pre:'$0.0',z:exp-1,d:parseFloat(m).toFixed(4).replace('.','').slice(0,4)}};
+    /* AUD-04: match index.html SubPrice — clipboard & screen readers get the full decimal, visual stays identical */
+    const fullPriceText=(p,prefix='$')=>{const e=Math.abs(parseInt(Number(p).toExponential(4).split('e')[1]));return prefix+Number(p).toFixed(Math.min(20,e+5)).replace(/0+$/,'');};
+    const SubPrice=({f,p,subClass,subStyle})=><><span className="sr-only">{fullPriceText(p)}</span><span aria-hidden="true" className="select-none">{f.pre}<sub className={subClass} style={subStyle}>{f.z}</sub>{f.d}</span></>;
     /* calc1: subscript-zero notation for tiny ratios (WETH: 1.4e-8), same style as <Price/> without the $ */
     const fmtRatioSub=(r)=>{
       const s=Number(r).toExponential(4),[m,e]=s.split('e'),exp=Math.abs(parseInt(e));
       if(!(exp>1))return Number(r).toFixed(6);
       return <span>0.0<sub className="text-[0.6em] opacity-70">{exp-1}</sub>{parseFloat(m).toFixed(4).replace('.','').slice(0,4)}</span>;
     };
-    const Price=({p,c=''})=>{const f=fmtPrice(p);return typeof f==='string'?<span className={c}>{f}</span>:<span className={c}>{f.pre}<sub className="text-[0.6em] opacity-70">{f.z}</sub>{f.d}</span>};
+    const Price=({p,c=''})=>{const f=fmtPrice(p);return typeof f==='string'?<span className={c}>{f}</span>:<span className={c}><SubPrice f={f} p={p} subClass="text-[0.6em] opacity-70"/></span>};
     /* WETH has no logo on dd.dexscreener for PulseChain — use the same inline ETH
        diamond the dashboard uses (see ETH_LOGO in index.html). */
     const WETH_ADDR_LC='0x02dcdd04e3f455d838cd1249292c58f3b79e3c3c';
@@ -3657,7 +3660,7 @@ if(p>0)setRwdPtgcPrice(p);
                     </div>
                     <div>
                       <div className="text-white/40 text-sm uppercase tracking-wide">Ratio ({cfg.name} / {selectedPairSymbol})</div>
-                      <div className={`text-2xl sm:text-3xl font-bold ${theme.text}`}>{ratio>0?(ratio>=1?fmtComma(ratio,2):ratio>=0.01?fmtComma(ratio,4):ratio>=0.0001?ratio.toFixed(6):fmtRatioSub(ratio)):'\u2014'}</div>
+                      <div className={`text-2xl sm:text-3xl font-bold ${theme.text}`}>{(()=>{const shown=ratio>0?(ratio>=1?fmtComma(ratio,2):ratio>=0.01?fmtComma(ratio,4):ratio>=0.0001?ratio.toFixed(6):fmtRatioSub(ratio)):'\u2014';return ratio>0&&ratio<0.0001&&typeof shown!=='string'?<><span className="sr-only">{fullPriceText(ratio,'')}</span><span aria-hidden="true" className="select-none">{shown}</span></>:shown;})()}</div>
                     </div>
                   </div>
                 </div>

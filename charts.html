@@ -534,7 +534,7 @@ function h2ApplyValues(data) {
   const { price, chg, plsRatio, xToATH, xToPenny, atATH, abovePenny, days } = data;
   const known = chg != null && !isNaN(chg), up = known && chg >= 0;
   const chgTxt = known ? (up ? '+' : '\u2212') + Math.abs(chg).toFixed(2) + '%' : '\u2014';
-  h2All('.js-h2-price', e => e.textContent = fmtPrice(price));
+  h2All('.js-h2-price', e => setPriceEl(e, price));
   h2All('.js-h2-chg', e => { e.classList.remove('h2-up', 'h2-dn', 'h2-na'); e.classList.add(known ? (up ? 'h2-up' : 'h2-dn') : 'h2-na'); e.classList.remove('up', 'dn', 'na'); e.classList.add(known ? (up ? 'up' : 'dn') : 'na'); });
   h2All('.js-h2-chgt', e => e.textContent = chgTxt);
   h2All('.js-h2-mchg', e => { e.textContent = chgTxt; e.classList.remove('up', 'dn', 'na'); e.classList.add(known ? (up ? 'up' : 'dn') : 'na'); });
@@ -564,6 +564,20 @@ function fmtPrice(p) {
   const s = p.toExponential(4), [m, e] = s.split('e'), exp = Math.abs(parseInt(e));
   const sig = parseFloat(m).toFixed(4).replace('.', '').slice(0, 4);
   return '$0.0' + String.fromCharCode(0x2080 + (exp - 1)) + sig;
+}
+/* AUD-04: accessible/copyable full decimal behind visually identical subscript header price */
+function fullPriceText(p) {
+  const e = Math.abs(parseInt(Number(p).toExponential(4).split('e')[1]));
+  return '$' + Number(p).toFixed(Math.min(20, e + 5)).replace(/0+$/, '');
+}
+function setPriceEl(el, p) {
+  if (!el) return;
+  const vis = fmtPrice(p);
+  if (p > 0 && p < 0.0001) {
+    el.innerHTML = '<span class="sr-only">' + fullPriceText(p) + '</span><span aria-hidden="true" class="select-none">' + vis + '</span>';
+  } else {
+    el.textContent = vis;
+  }
 }
 
 function fmtX(v) {
@@ -721,7 +735,7 @@ function applyHeaderValues(data, t) {
   const { price, chg, plsRatio, xToATH, xToPenny, atATH, abovePenny } = data;
   const chgKnown = chg != null && !isNaN(chg), up = chgKnown && chg >= 0;   // e36
 
-  document.getElementById('headerPrice').textContent = fmtPrice(price);
+  setPriceEl(document.getElementById('headerPrice'), price);
 
   const chgEl = document.getElementById('headerChange');
   chgEl.textContent = chgKnown ? (up ? '\u2191' : '\u2193') + ' ' + Math.abs(chg).toFixed(2) + '%' : '\u2014';
@@ -847,6 +861,19 @@ function getStaticIntradaySeries(json, sym, tier) {
   return t.series.map(p => ({ ts: p[0], price: p[1] }));
 }
 /* The file's series + the live candles since it — one point per candle of the tier, live wins. */
+function seriesMedianPrice(arr) {
+  const xs = (arr || []).map(pt => pt && pt.price).filter(v => v > 0).sort((a, b) => a - b);
+  return xs.length ? xs[Math.floor(xs.length / 2)] : null;
+}
+/* Live GeckoTerminal candles can be the other token's USD price when a discovered pool
+   (WPLS, PRVX have no pairAddr) lists our token as quote. Drop that live tail instead of
+   merging two price scales into one line. */
+function liveMatchesBase(base, live) {
+  const a = seriesMedianPrice(base), b = seriesMedianPrice(live);
+  if (!(a > 0) || !(b > 0)) return true;
+  const ratio = b / a;
+  return ratio <= 3 && ratio >= 1 / 3;
+}
 function mergeSeries(base, live, step) {
   if (!base || !base.length) return live;
   if (!live || !live.length) return base;
@@ -1168,6 +1195,7 @@ function clearCacheAndRefresh() {
   Object.values(TOKENS).forEach(t => { delete t._data; delete t._limited; delete t._coarse; delete t._file; });
   _staticIntradayPromise = null; _staticIntradayKey = null;   // 2026-10-06: Refresh re-reads the intraday file and tops up live again
   Object.keys(_liveTried).forEach(k => delete _liveTried[k]);
+  Object.keys(_dsSpotCache).forEach(k => delete _dsSpotCache[k]);   // Refresh asks DexScreener for a fresh spot
   go();
 }
 
@@ -1232,6 +1260,7 @@ function renderButtons() {
         if (cached && cached.stale) {
           applyTokenData(k, cached.data, cached.limited, getDays());
           renderChart(); renderSummary(); updateStatusLine();
+          appendLivePulseSpots(fetchGeneration, getDays(), activeAbortController?.signal);
         } else {
           // No usable cache — must fetch
           delete TOKENS[k]._data; delete TOKENS[k]._limited;
@@ -1474,6 +1503,108 @@ function startWatchdog() {
   }, 60000); // 60 second safety net
 }
 
+/* AUD-03: Live DexScreener spot price for PulseChain tokens, using the same base-side + mainPair
+   + volume/liquidity selection rule as index.html's dsPricePair. Cached 60s in memory so range
+   switches do not re-hit DexScreener. Fails silently to existing series on any error. */
+const _dsSpotCache = {};
+function dsPricePair(pairs, addr, mainPair) {
+  const a = String(addr || '').toLowerCase();
+  const ps = (pairs || []).filter(p => p && (!p.chainId || p.chainId === 'pulsechain') && parseFloat(p.priceUsd) > 0 && String(p.baseToken?.address || '').toLowerCase() === a);
+  if (!ps.length) return null;
+  if (mainPair) {
+    const mp = ps.find(p => String(p.pairAddress || '').toLowerCase() === String(mainPair).toLowerCase());
+    if (mp) return mp;
+  }
+  const vol = p => parseFloat(p.volume?.h24) || 0, liq = p => parseFloat(p.liquidity?.usd) || 0;
+  const floor = Math.max(100, 0.02 * Math.max(...ps.map(vol)));
+  const live = ps.filter(p => vol(p) >= floor);
+  return live.length ? live.sort((x, y) => liq(y) - liq(x))[0] : ps.sort((x, y) => vol(y) - vol(x))[0];
+}
+async function fetchPulseSpot(k, t, signal) {
+  if (!t || !t.dexAddr) return null;
+  const c = _dsSpotCache[k];
+  if (c && Date.now() - c.ts < 60000) return c;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);   // a slow DexScreener must not hold the spot update
+  const onAbort = () => ctrl.abort();
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    const r = await fetch('https://api.dexscreener.com/latest/dex/tokens/' + t.dexAddr, { signal: ctrl.signal });
+    if (!r || !r.ok) return null;
+    const j = await r.json();
+    const pair = dsPricePair(j?.pairs, t.dexAddr, t.pairAddr);
+    const price = pair ? parseFloat(pair.priceUsd) : NaN;
+    if (!(price > 0) || !isFinite(price)) return null;
+    const spot = { ts: Date.now(), price };
+    _dsSpotCache[k] = spot;
+    return spot;
+  } catch (e) { return null; }
+  finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+function stripLiveSpots(data) {
+  if (!data || !data.length) return data;
+  let end = data.length;
+  while (end > 0 && data[end - 1] && data[end - 1]._spot) end--;
+  return end === data.length ? data : data.slice(0, end);
+}
+function spotPlausible(series, price) {
+  const base = [...(series || [])].reverse().find(pt => pt && !pt._spot && pt.price > 0);
+  if (!base) return true;
+  const ratio = price / base.price;
+  return ratio <= 3 && ratio >= 1 / 3;
+}
+/* Daily ranges: the prebuilt daily file records which pool its series came from. If that is a
+   specific pool other than the token's main pool (the pool the DexScreener spot is read from),
+   the spot sits on a different price scale, so it is not appended. 'auto(token-address)' and an
+   unreadable file count as the main pool. Tokens without a main pool (WPLS, PRVX) are never skipped. */
+async function dailySpotCrossesPools(k) {
+  try {
+    const main = (TOKENS[k].pairAddr || '').toLowerCase();
+    const json = await loadStaticDaily();
+    const m = String(json?.tokens?.[k]?.pool || '').toLowerCase().match(/^0x[0-9a-f]{40}/);
+    return !!(main && m && m[0] !== main);
+  } catch (e) { return false; }
+}
+async function appendLivePulseSpots(currentGen, days, signal) {
+  const pulseOn = Object.entries(TOKENS).filter(([k, t]) => t.on && t.source === 'moralis' && t.dexAddr && t._data && t._data.length >= 2);
+  if (!pulseOn.length) return;
+  let updated = false;
+  await Promise.allSettled(pulseOn.map(async ([k, t]) => {
+    const spot = await fetchPulseSpot(k, t, signal);
+    if (!spot || currentGen !== fetchGeneration || !t._data || t._data.length < 2) return;
+    const crosses = getTier(days) === 'daily' && await dailySpotCrossesPools(k);
+    // The range may have changed while waiting: never write this run's spot onto another range's data.
+    if (currentGen !== fetchGeneration || !t._data || t._data.length < 2) return;
+    const base = stripLiveSpots(t._data);
+    if (!base || base.length < 2) return;
+    if (crosses) {
+      if (base !== t._data) { t._data = base; updated = true; }
+      return;
+    }
+    if (!spotPlausible(base, spot.price)) {
+      if (base !== t._data) { t._data = base; updated = true; }
+      return;
+    }
+    const last = base[base.length - 1];
+    if (spot.ts <= last.ts) {
+      if (base !== t._data) { t._data = base; updated = true; }
+      return;
+    }
+    const next = [...base, { ts: spot.ts, price: spot.price, _spot: true }];
+    const filtered = filterToRange(clampToTokenStart(k, next), days);
+    if (filtered && filtered.length >= 2) {
+      t._data = filtered;
+      updated = true;
+    }
+  }));
+  if (updated && currentGen === fetchGeneration) {
+    renderChart(); renderSummary(); updateStatusLine(); updatePeriod();
+  }
+}
+
 /* Apply cached/fetched data to a token for the current range */
 function applyTokenData(k, data, limited, days, coarse = false) {
   const filtered = filterToRange(clampToTokenStart(k, data), days);
@@ -1567,6 +1698,8 @@ async function go() {
     }
 
     if (needFetch.length === 0) {
+      appendLivePulseSpots(currentGen, days, signal); // not awaited: DexScreener must not hold the page
+      if (currentGen !== fetchGeneration) return;
       _statusFromCache = false; updateStatusLine(); updatePeriod();
       return; // finally block handles cleanup
     }
@@ -1604,7 +1737,7 @@ async function go() {
         try {
           const live = await fetchMoralisUnified(t, tier, k, signal);
           if (live && live.length >= 2 && currentGen === fetchGeneration) {
-            const data = mergeSeries(t._file, live, TIER_STEP_MS[tier]);   // the file's older candles + the live ones since it
+            const data = liveMatchesBase(t._file, live) ? mergeSeries(t._file, live, TIER_STEP_MS[tier]) : (t._file && t._file.length >= 2 ? t._file : live);   // the file's older candles + the live ones since it
             setCached(k, tier, data, false);
             applyTokenData(k, data, false, days);
             ld.style.display = 'none';
@@ -1692,6 +1825,9 @@ async function go() {
       }
       if (currentGen === fetchGeneration) { renderChart(); renderSummary(); }
     }
+
+    /* ── PHASE 3.5: Append live DexScreener spot price for PulseChain tokens (AUD-03) ── */
+    appendLivePulseSpots(currentGen, days, signal); // not awaited: DexScreener must not hold the page
 
     /* ── PHASE 4: Finalize ─────────────────────────────────── */
     if (currentGen === fetchGeneration) {
@@ -1916,7 +2052,8 @@ function gtParamsForTier(tier) {
 
 async function fetchFromGeckoTerminal(pairAddr, tier, sym, signal, tokenSide) {
   const { timeframe, aggregate, daysBack } = gtParamsForTier(tier);
-  const side = tokenSide === 'quote' ? 'quote' : 'base';
+  // tokenSide may be 'quote', or our token's contract address (prices that token whichever side of the pool it is on)
+  const side = tokenSide === 'quote' || /^0x[0-9a-fA-F]{40}$/.test(tokenSide || '') ? tokenSide : 'base';
   const fromMs = Date.now() - daysBack * 86400000;
   let allRaw = [];
   let beforeTs = Math.floor(Date.now() / 1000) + 60; // start at "now", page backward
@@ -2061,7 +2198,7 @@ async function fetchMoralisUnified(tokenConfig, tier, sym, signal) {
   // Live source for ALL tiers (intraday 24H/7D/14D and daily): GeckoTerminal.
   // gtParamsForTier() maps each tier to minute/hour/day candles.
   let data = null;
-  try { data = await fetchFromGeckoTerminal(pairAddr, tier, sym, signal); }
+  try { data = await fetchFromGeckoTerminal(pairAddr, tier, sym, signal, tokenConfig.dexAddr); }
   catch (e) { if (e.name !== 'AbortError') console.warn(`GeckoTerminal failed for ${sym}:`, e); }
 
   // Daily only: if the configured pair is short on history, look up the token's
@@ -2073,7 +2210,7 @@ async function fetchMoralisUnified(tokenConfig, tier, sym, signal) {
       const deep = await resolveBestGTPool(tokenConfig.dexAddr, signal);
       if (deep && deep.addr && deep.addr.toLowerCase() !== (pairAddr || '').toLowerCase()) {
         try {
-          const alt = await fetchFromGeckoTerminal(deep.addr, tier, sym, signal, deep.side);
+          const alt = await fetchFromGeckoTerminal(deep.addr, tier, sym, signal, tokenConfig.dexAddr || deep.side);
           if (alt && alt.length >= 2 && (!data || alt.length > data.length)) data = alt;
         } catch (e) { if (e.name !== 'AbortError') console.warn(`GeckoTerminal deep-pool fetch failed for ${sym}:`, e); }
       }
@@ -2157,7 +2294,7 @@ async function fetchMajorUnified(tokenConfig, tier, sym, signal) {
 async function fetchViaPoolDiscoveryDS(tokenAddr, tier, sym, signal) {
   const pairAddr = await discoverPairForMoralis(tokenAddr, signal);
   if (!pairAddr) return null;
-  return fetchFromGeckoTerminal(pairAddr, tier, sym, signal);
+  return fetchFromGeckoTerminal(pairAddr, tier, sym, signal, tokenAddr);
 }
 
 /* SOURCE 4: DexScreener minimal (2-point — marked as limited) */

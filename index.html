@@ -5755,7 +5755,7 @@
           <DeckPairLogo src={r.logo} initial={r.initial} title={r.pool}/>
           <div className="min-w-0 font-semibold whitespace-nowrap overflow-hidden text-ellipsis">
             <span className="tabular-nums">{fmtUSD2(r.usd)} {r.side==='BUY'?'bought':r.side==='SELL'?'sold':'transferred'}</span>
-            <a href={`https://scan.pulsechain.com/tx/${r.tx}`} target="_blank" rel="noopener noreferrer" className="block text-[11px] text-white/55 font-normal font-mono hover:text-white/80">{r.pool} · {fmtAbbr(r.tokens)} {token} · {r.tx.slice(0,8)}…{r.tx.slice(-4)}</a>
+            <a href={`https://scan.pulsechain.com/tx/${r.tx}`} target="_blank" rel="noopener noreferrer" className="block text-[11px] text-white/55 font-normal font-mono hover:text-white/80 overflow-hidden text-ellipsis">{r.pool} · {fmtAbbr(r.tokens)} {token} · {r.tx.slice(0,8)}…{r.tx.slice(-4)}</a>
           </div>
         </div>
         {/* 2026-09-26 skin: the lifted amount is green (Shaka), the split stays in the token colour */}
@@ -6385,7 +6385,7 @@
       const metal=isGold?'metallic-gold':'metallic-green';   // 2026-09-26 skin
       const statusText={connecting:'reading chain',live:'live · every block',partial:'live · backfill incomplete',retrying:'retrying',
         'no pools':'no pools loaded','chain read failed':'chain read failed'}[status]||status;
-      const cols=`64px 44px minmax(230px,1.4fr) 108px${pods.length?` repeat(${pods.length},minmax(84px,1fr))`:''}`;   // repeat(0,…) is invalid CSS
+      const cols=`64px 44px minmax(230px,1.4fr) 122px${pods.length?` repeat(${pods.length},minmax(84px,1fr))`:''}`;   // repeat(0,…) is invalid CSS
       return(
         <Modal className="z-[60] bg-[#06070a] overflow-y-auto" onClose={close} label={`${token} Live Feed`}>
           <style>{`
@@ -6460,7 +6460,8 @@
               .deck-row{display:flex;flex-wrap:wrap;gap:6px 8px;padding:9px 10px}
               .deck-row>.deck-t{flex:0 0 50px;font-size:12px}
               .deck-row>.deck-side{flex:0 0 44px;font-size:8.5px;padding:3px 0}
-              .deck-row>.deck-contact{flex:1 1 120px;min-width:0}
+              .deck-scanline{flex-wrap:wrap;white-space:normal!important;row-gap:2px;padding-left:10px!important;padding-right:10px!important}
+              .deck-row>.deck-contact{flex:1 1 120px;min-width:120px;gap:6px!important}
               .deck-row>.deck-gen{flex:0 0 84px;padding-right:0}.deck-row>.deck-gen span:first-child{font-size:16px}
               .deck-row>.deck-cell{flex:1 1 calc(${(100/Math.max(1,pods.length)).toFixed(2)}% - 8px);padding-top:2px}
               .deck-cell .deck-a{font-size:12px}.deck-unit{display:none}.deck-cell-n{display:inline;font-size:8px;letter-spacing:.04em}
@@ -6514,7 +6515,7 @@
                 </span>
                 {/* TOP POOLS ticker. Each pool's figure is its share of the fees generated in the
                     window (the ship's number), attributed by share of swap volume — volume in the hover. */}
-                <span className="sm:ml-auto inline-flex items-center gap-4 sm:gap-5 font-mono text-[11px] text-white/40 tracking-[0.06em]">
+                <span className="deck-toppools sm:ml-auto inline-flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-1 sm:gap-5 font-mono text-[11px] text-white/40 tracking-[0.06em]">
                   <span className="inline-flex items-baseline gap-2.5 shrink-0">
                     <span className="font-orbitron font-bold text-[12px] tracking-[0.22em]" style={{color:ac,textShadow:`0 0 10px ${deckHexA(ac,0.45)}`}}>TOP POOLS</span>
                     <span className="text-[10px] tracking-[0.18em] uppercase text-white/45">fees generated <b className="font-normal" style={{color:hi}}>{win.toUpperCase()}</b></span>
@@ -6567,8 +6568,8 @@
               {/* GROUND TAPE */}
               <div className="relative overflow-x-auto deck-tapewrap">
                 <div className="deck-tape" style={{minWidth:1040}}>
-                  <div className="deck-head grid text-[12px] font-semibold tracking-[0.16em] uppercase text-white/75 px-[18px] pt-2.5 pb-2" style={{gridTemplateColumns:cols,gap:'0 10px',borderTop:`1px solid ${deckHexA(ac,0.35)}`}}>
-                    <span>Time <span style={{color:hi}}>{'↓'}</span></span><span>Type</span><span>Contact / TX</span><span className="text-right pr-1.5 whitespace-nowrap">Amount <span className="deck-head-lift normal-case tracking-normal text-white/45">fee paid {'\u00B7'} {feeRateTxt(cfg)?<><b className="font-semibold" style={{color:hi}}>{feeRateTxt(cfg)}</b> a transfer</>:<span title={FEE_UNREAD_TIP}>rate unread</span>}</span></span>
+                  <div className="deck-head grid items-center text-[12px] font-semibold tracking-[0.16em] uppercase text-white/75 px-[18px] pt-2.5 pb-2" style={{gridTemplateColumns:cols,gap:'0 10px',borderTop:`1px solid ${deckHexA(ac,0.35)}`}}>
+                    <span>Time <span style={{color:hi}}>{'↓'}</span></span><span>Type</span><span>Contact / TX</span><span className="text-right pr-1.5 whitespace-nowrap">Amount<span className="deck-head-lift block text-[10px] font-normal normal-case tracking-normal text-white/45 leading-tight">{feeRateTxt(cfg)?<><b className="font-semibold" style={{color:hi}}>{feeRateTxt(cfg)}</b> fee</>:<span title={FEE_UNREAD_TIP}>rate unread</span>}</span></span>
                     {pods.map(p=><span key={p.key} className="deck-head-pod text-center">{p.name}</span>)}
                   </div>
                   <DeckScanline contacts={contacts} lastScan={lastScan} status={status} statusText={statusText} hi={hi}/>
@@ -6614,11 +6615,15 @@
     const LPRow=({pair,theme,mainAddr,v2=false,tokenChg})=>{
       const[logoErr,setLogoErr]=useState(false);
       const[det,setDet]=useState(false);
-      const liq=pair.liq||0,vol=pair.vol||0;
-      const ratio=liq>0?(vol/liq).toFixed(3):'0.000';
+      /* AUD-08: match LpRowV2 null semantics — _fromChain/missing fields render "—", real zeros stay 0 */
+      const liq=(pair.liq!=null&&isFinite(pair.liq))?pair.liq:null;
+      const vol=(!pair._fromChain&&pair.vol!=null&&isFinite(pair.vol))?pair.vol:null;
+      const ratio=(liq>0&&vol!=null)?(vol/liq).toFixed(3):'\u2014';
       const isBaseTx=pairIsBase(pair,mainAddr);   // Audit V v8: flip on a quote-side pool
-      const buys=(isBaseTx?pair.txns?.h24?.buys:pair.txns?.h24?.sells)||0,sells=(isBaseTx?pair.txns?.h24?.sells:pair.txns?.h24?.buys)||0;
-      const chg=pairTokenChg(pair,mainAddr,tokenChg)??0,up=chg>=0;   // quote-side pool: this token's own 24h change, not the other token's
+      const buys=pair._fromChain?null:(isBaseTx?pair.txns?.h24?.buys:pair.txns?.h24?.sells);
+      const sells=pair._fromChain?null:(isBaseTx?pair.txns?.h24?.sells:pair.txns?.h24?.buys);
+      const txKnown=buys!=null&&sells!=null;
+      const chg=pairTokenChg(pair,mainAddr,tokenChg),chgKnown=chg!=null,up=chgKnown&&chg>=0;   // quote-side pool: this token's own 24h change, not the other token's
       const isBase=pair.baseToken?.address?.toLowerCase()===mainAddr?.toLowerCase();
       const other=isBase?pair.quoteToken:pair.baseToken;
       const logo=getLogo(other?.address);
@@ -6630,14 +6635,14 @@
             <div className="col-span-2"><div className={`font-semibold ${theme.text}`}>{pair.baseToken?.symbol}/{pair.quoteToken?.symbol}</div><div className="text-gray-500 text-sm">{pair.dexId ? pair.dexId.charAt(0).toUpperCase() + pair.dexId.slice(1) : 'PulseX'}{pair.labels?.length > 0 ? ` ${pair.labels[0]}` : ''}</div></div>
             <div className="col-span-2 text-right"><div className="text-white text-xs">Volume</div><div className="text-white font-semibold">{fmtUSD(vol)}</div></div>
             <div className="col-span-2 text-right"><div className="text-white text-xs">Liquidity</div><div className="text-white">{fmtUSD(liq)}</div></div>
-            <div className="col-span-1 text-center"><div className="text-white text-xs">24h</div><div className={up?'text-green-400':'text-red-400'}>{up?'\u25B2':'\u25BC'} {Math.abs(chg).toFixed(1)}%</div></div>
-            <div className="col-span-1 text-center"><div className="text-white text-xs">Txns</div><div><span className="text-green-400"><BsN k="b" n={buys}/></span>/<span className="text-red-400"><BsN k="s" n={sells}/></span></div></div>
+            <div className="col-span-1 text-center"><div className="text-white text-xs">24h</div>{chgKnown?<div className={up?'text-green-400':'text-red-400'}>{up?'\u25B2':'\u25BC'} {Math.abs(chg).toFixed(1)}%</div>:<div className="text-gray-500">{'\u2014'}</div>}</div>
+            <div className="col-span-1 text-center"><div className="text-white text-xs">Txns</div>{txKnown?<div><span className="text-green-400"><BsN k="b" n={buys}/></span>/<span className="text-red-400"><BsN k="s" n={sells}/></span></div>:<div className="text-gray-500">{'\u2014'}</div>}</div>
             <div className="col-span-1 text-right"><div className="text-white text-xs">Vol/Liq</div><div className="text-white">{ratio}</div></div>
             <div className="col-span-2 flex justify-end gap-2"><button onClick={()=>setDet(!det)} aria-label="Pool details" aria-expanded={det} className="text-lg hover:scale-110">{'\u2139\uFE0F'}</button><a href={`https://dexscreener.com/pulsechain/${pair.pairAddress}`} target="_blank" rel="noopener noreferrer" aria-label="View pair on DexScreener" className="text-lg hover:scale-110">{'\u{1F4C8}'}</a><a href={`https://www.dextools.io/app/en/pulse/pair-explorer/${pair.pairAddress}`} target="_blank" rel="noopener noreferrer" aria-label="View pair on DEXTools" className="text-lg hover:scale-110">{'\u{1F4CA}'}</a></div>
           </div>
           <div className="sm:hidden">
-            <div className="flex items-center gap-3 mb-2">{other?.address?.toLowerCase()===WETH_ADDRESS?<img src={ETH_LOGO} alt="" className="w-8 h-8 rounded-full"/>:(!logoErr&&logo?<img src={logo} alt="" className="w-8 h-8 rounded-full bg-black/50" onError={()=>setLogoErr(true)}/>:<div className="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center text-xs font-bold">{other?.symbol?.[0]}</div>)}<div className="flex-1"><div className={`font-semibold ${theme.text} text-sm`}>{pair.baseToken?.symbol}/{pair.quoteToken?.symbol}</div></div><div className={`text-sm font-semibold ${up?'text-green-400':'text-red-400'}`}>{up?'\u25B2':'\u25BC'} {Math.abs(chg).toFixed(1)}%</div></div>
-            <div className="grid grid-cols-4 gap-2 text-center text-xs"><div><div className="text-gray-400">Vol</div><div className="text-white">{fmtUSD(vol)}</div></div><div><div className="text-gray-400">Liq</div><div className="text-white">{fmtUSD(liq)}</div></div><div><div className="text-gray-400">Txns</div><div><span className="text-green-400"><BsN k="b" n={buys}/></span>/<span className="text-red-400"><BsN k="s" n={sells}/></span></div></div><div><div className="text-gray-400">V/L</div><div className="text-white">{ratio}</div></div></div>
+            <div className="flex items-center gap-3 mb-2">{other?.address?.toLowerCase()===WETH_ADDRESS?<img src={ETH_LOGO} alt="" className="w-8 h-8 rounded-full"/>:(!logoErr&&logo?<img src={logo} alt="" className="w-8 h-8 rounded-full bg-black/50" onError={()=>setLogoErr(true)}/>:<div className="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center text-xs font-bold">{other?.symbol?.[0]}</div>)}<div className="flex-1"><div className={`font-semibold ${theme.text} text-sm`}>{pair.baseToken?.symbol}/{pair.quoteToken?.symbol}</div></div>{chgKnown?<div className={`text-sm font-semibold ${up?'text-green-400':'text-red-400'}`}>{up?'\u25B2':'\u25BC'} {Math.abs(chg).toFixed(1)}%</div>:<div className="text-sm font-semibold text-gray-500">{'\u2014'}</div>}</div>
+            <div className="grid grid-cols-4 gap-2 text-center text-xs"><div><div className="text-gray-400">Vol</div><div className="text-white">{fmtUSD(vol)}</div></div><div><div className="text-gray-400">Liq</div><div className="text-white">{fmtUSD(liq)}</div></div><div><div className="text-gray-400">Txns</div>{txKnown?<div><span className="text-green-400"><BsN k="b" n={buys}/></span>/<span className="text-red-400"><BsN k="s" n={sells}/></span></div>:<div className="text-gray-500">{'\u2014'}</div>}</div><div><div className="text-gray-400">V/L</div><div className="text-white">{ratio}</div></div></div>
           </div>
           {det&&(
             <div className="mt-3 pt-3 border-t border-white/10 grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
@@ -14080,9 +14085,21 @@
             setCombinedBurnOtherData({burn:burnData,burnPeriods:undefined,price});
             setCombinedBurnLoading(false);
             const _fp=(otherTokenPairs||[]).reduce((m,pr)=>(pr.pairCreatedAt&&pr.pairCreatedAt<m)?pr.pairCreatedAt:m,Infinity);
-            fetchBurnPeriodsOnChain(otherCfg.address,otherCfg.decimals,(_fp&&isFinite(_fp))?_fp:UFO_LAUNCH_FALLBACK_MS)
-              .then(bp=>{if(tokenRef.current===t)setCombinedBurnOtherData(d=>d?{...d,burnPeriods:bp||null}:d);})
-              .catch(()=>{if(tokenRef.current===t)setCombinedBurnOtherData(d=>d?{...d,burnPeriods:null}:d);});
+            const scan=()=>fetchBurnPeriodsOnChain(otherCfg.address,otherCfg.decimals,(_fp&&isFinite(_fp))?_fp:UFO_LAUNCH_FALLBACK_MS)
+              .then(bp=>{if(tokenRef.current===t)setCombinedBurnOtherData(d=>d?{...d,burnPeriods:bp||d.burnPeriods||null}:d);})
+              .catch(()=>{if(tokenRef.current===t)setCombinedBurnOtherData(d=>d?{...d,burnPeriods:d.burnPeriods||null}:d);});
+            /* AUD-05: paint UFO burn periods immediately from value-generated.json (same route as KPIContent/UFO panel);
+               only run the on-chain scan when the snapshot is missing, carried forward, or stale. */
+            fetchValueGenSnapshot().catch(()=>null).then(snap=>{
+              if(tokenRef.current!==t)return;
+              const bp=snap&&snap.valid&&snap.ageMs<BURN_HISTORY_MAX_AGE_MS&&snap.json.burnPeriods&&snap.json.burnPeriods.UFO;
+              let painted=false;
+              if(bp&&!bp.carriedForward&&typeof bp.h24==='number'&&typeof bp.d90==='number'){
+                setCombinedBurnOtherData(d=>d?{...d,burnPeriods:d.burnPeriods||{h12:bp.h12||0,h24:bp.h24,d7:bp.d7,d30:bp.d30,d90:bp.d90,sinceLaunch:!!bp.sinceLaunch,burnTxs:bp.burnTxs}}:d);
+                painted=true;
+              }
+              if(!(painted&&snap.ageMs<VALUE_GEN_STALE_MS))scan();
+            }).catch(()=>{if(tokenRef.current===t)scan();});
           }else{
             setCombinedBurnOtherData({burn:burnData,burnPeriods:getBurnPeriods(otherToken),price});
             setCombinedBurnLoading(false);
@@ -14103,6 +14120,8 @@
         }).catch(()=>{if(tokenRef.current===t)setOtherPairsStatus('error');});
       };
       const[showRHCores,setShowRHCores]=useState(false);
+      /* AUD-09: default to liquidity-descending when toggling RH Cores on; column headers still re-sort afterward */
+      const handleSetRHCores=(next)=>{setShowRHCores(next);if(next){setSortBy('liquidity');setSortDir('desc');}};
       const[showTierInfo,setShowTierInfo]=useState(false);
       const[showTop100,setShowTop100]=useState(false);
       const[showLeagueHist,setShowLeagueHist]=useState(false);   // LEAGUE HISTORY window (2026-10-24) — the dot until LEAGUE_HISTORY_LIVE, then the creature strip
@@ -15033,7 +15052,9 @@
             seen.set(p.rhCore,p);
           }
         });
-        return Array.from(seen.values()).sort((a,b)=>b.liq-a.liq);
+        /* AUD-09: preserve active column sort order (withRhCore is already sorted by sortBy/sortDir) */
+        const winners=new Set(seen.values());
+        return withRhCore.filter(p=>winners.has(p));
       },[sorted,showRHCores]);
       
       // Calculate totals based on filter — c23 (Audit III): null when the tile's own figure is null (a DexScreener outage, a14),
@@ -16171,7 +16192,7 @@
           {/* LP Pairs section */}
           <div className={`max-w-7xl mx-auto px-3 sm:px-6 py-4 ${hdrV2?'p2-lp':''}`} style={hdrV2?{'--lpc':isGold?'212,175,55':'124,252,0'}:undefined} data-c={hdrV2?(isGold?'gold':'green'):undefined}>
             {hdrV2?(
-              <div className="hidden sm:block mb-4"><LpHeaderV2 token={token} cfg={cfg} theme={theme} count={high.length} vol={filteredVol} vgen={lpVgen} vgMeasured={!!lpPf} liq={filteredLiq} volChg={lpVolChg} liqChg={lpLiqChg} showRHCores={showRHCores} setShowRHCores={setShowRHCores}/></div>
+              <div className="hidden sm:block mb-4"><LpHeaderV2 token={token} cfg={cfg} theme={theme} count={high.length} vol={filteredVol} vgen={lpVgen} vgMeasured={!!lpPf} liq={filteredLiq} volChg={lpVolChg} liqChg={lpLiqChg} showRHCores={showRHCores} setShowRHCores={handleSetRHCores}/></div>
             ):(   /* classic desktop header — untouched since the v2 fork above (2026-10-01 afternoon); the v2 hook classes it carried are gone */
             <div className="hidden sm:flex items-center justify-between gap-4 mb-4 px-1">
               <div className="flex items-center gap-3">
@@ -16195,7 +16216,7 @@
                 <div className={`bg-white/[0.03] border border-white/[0.07] rounded-lg px-2.5 flex items-center gap-2`}>
                   <span className={`text-[11px] font-medium tracking-wider uppercase ${!showRHCores?theme.text:'text-white/35'}`}>All</span>
                   {/* u8: the 36×16 track sits inside a 32px-tall button so it can actually be tapped. */}
-                  <button onClick={()=>setShowRHCores(!showRHCores)} role="switch" aria-checked={showRHCores} aria-label="Show only RH Core pairs" className="tap -mx-1">
+                  <button onClick={()=>handleSetRHCores(!showRHCores)} role="switch" aria-checked={showRHCores} aria-label="Show only RH Core pairs" className="tap -mx-1">
                     <span className={`relative block w-9 h-4 rounded-full transition-colors bg-white/10`}>
                       <span className={`absolute top-0.5 left-0 w-3 h-3 rounded-full shadow transition-transform ${showRHCores?'translate-x-5':'translate-x-0.5'}`} style={{background:token==='PTGC'?'#D4AF37':'#7CFC00'}}/>
                     </span>
@@ -16226,7 +16247,7 @@
               <div className="flex gap-2 items-center flex-wrap">{/* Audit IV e37: wraps on 320-px phones (the sort group ran to x=336 — the whole page scrolled sideways) */}
                 <div className="bg-white/[0.03] border border-white/[0.07] rounded-lg px-2 flex items-center gap-1.5">
                   <span className={`text-[10px] font-medium tracking-wider uppercase ${!showRHCores?theme.text:'text-white/35'}`}>All</span>
-                  <button onClick={()=>setShowRHCores(!showRHCores)} role="switch" aria-checked={showRHCores} aria-label="Show only RH Core pairs" className="tap -mx-1">
+                  <button onClick={()=>handleSetRHCores(!showRHCores)} role="switch" aria-checked={showRHCores} aria-label="Show only RH Core pairs" className="tap -mx-1">
                     <span className="relative block w-9 h-4 rounded-full transition-colors bg-white/10">
                       <span className={`absolute top-0.5 left-0 w-3 h-3 rounded-full shadow transition-transform ${showRHCores?'translate-x-5':'translate-x-0.5'}`} style={{background:token==='PTGC'?'#D4AF37':'#7CFC00'}}/>
                     </span>
