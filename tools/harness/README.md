@@ -104,8 +104,10 @@ mounts, walks its tabs and degrades without throwing, not that the figures are r
 calculators, charts and ledger (+ h2-header.jsx) and syntax-checks every plain inline script; it exits 1 on any error.
 `node ci-mount.js` mounts home / #/ptgc / #/ufo / portfolio / calculators / charts / ledger at 1280×900 and fails unless
 `probes/ci-mounted.js` says the page really rendered (no `[data-boot]` shell left, >40 nodes, >200 chars) and the run's
-`ERRORS_JSON` line is empty apart from its ALLOW list. Both run in `.github/workflows/site-check.yml` (with a tw.css drift
-check) on every push that touches a page; `deploy.yml`'s `check` job runs compile.js and the deploy `needs` it.
+`ERRORS_JSON` line is empty apart from its ALLOW list. Both `.github/workflows/site-check.yml` and `deploy.yml`'s `check` job run compile.js on the source, then `node build-site.js ../../_site`
+and `SITE_DIR=../../_site node ci-mount.js` to mount all 11 cases across the five precompiled pages. The deploy `needs` that check,
+so a failure on any of the five pages blocks publishing. Without `SITE_DIR`, ci-mount.js runs against the source pages.
+Site check also checks tw.css for drift.
 run.js waits for `#root` to have children AND no `[data-boot]` element — every React page now ships a static
 "LOADING…" shell marked `data-boot` (and a boot-fail message after 20 s or a Babel SyntaxError), so "has children"
 alone was satisfied before React mounted. The CDN `<script>` tags are `defer` since e18; run.js's rewrite accepts both.

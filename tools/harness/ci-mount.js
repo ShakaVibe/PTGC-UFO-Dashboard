@@ -3,15 +3,16 @@
    console error. Allowed: Babel's "deoptimised" note, the stub's 404s (GeckoTerminal), and charts.html's html2canvas SRI mismatch
    (the harness serves its own copy). Usage: CHROME=/path/to/chrome node ci-mount.js
    Audit VI item 4 (2026-10-28): four more cases — #/affiliates, #/ptgc/kpi, #/ptgc/social (never mounted before) and #/ptgc at a
-   390×844 phone — and ONLY=<names,comma-separated> to run a subset. deploy.yml's gate runs ONLY=home,ptgc,ufo,affiliates,ptgc-390
-   (index.html routes, ~70 s) so a page that compiles but throws at mount can no longer go live; site-check.yml runs them all. */
+   390×844 phone — and ONLY=<names,comma-separated> to run a subset. Both deploy.yml's gate and site-check.yml run all cases with SITE_DIR=../../_site
+   against the precompiled output, so a page that compiles but throws at mount can no longer go live. */
 const {spawnSync}=require('child_process');
 const CASES=[['home','#/','index.html'],['ptgc','#/ptgc','index.html'],['ufo','#/ufo','index.html'],['portfolio','','portfolio.html'],
   ['calculators','','calculators.html'],['charts','','charts.html'],['ledger','','ledger.html'],
   ['affiliates','#/affiliates','index.html'],['kpi','#/ptgc/kpi','index.html'],['social','#/ptgc/social','index.html'],
   ['ptgc-390','#/ptgc','index.html',390,844]];
 const ONLY=(process.env.ONLY||'').split(',').map(s=>s.trim()).filter(Boolean);
-const ALLOW=[/\[BABEL\] Note/,/status of 404/,/Failed to find a valid digest/];
+const COMPILED=!!process.env.SITE_DIR;
+const ALLOW=COMPILED?[/status of 404/,/Failed to find a valid digest/]:[/\[BABEL\] Note/,/status of 404/,/Failed to find a valid digest/];
 let fail=0;
 for(const [name,route,html,w=1280,h=900] of CASES){
   if(ONLY.length&&!ONLY.includes(name))continue;
@@ -22,7 +23,8 @@ for(const [name,route,html,w=1280,h=900] of CASES){
   try{const m=out.match(/EVAL probes\/ci-mounted\.js => (.*)/);probe=m&&JSON.parse(JSON.parse(m[1]));}catch(e){}
   try{const m=out.match(/ERRORS_JSON (.*)/);errs=m&&JSON.parse(m[1]);}catch(e){}
   const bad=(errs||[]).filter(e=>!ALLOW.some(a=>a.test(e)));
-  const ok=r.status===0&&probe&&probe.ok&&errs&&!bad.length;
+  const noBabel=!COMPILED||(probe&&!probe.hasBabel);
+  const ok=r.status===0&&probe&&probe.ok&&noBabel&&errs&&!bad.length;
   console.log(`${ok?'ok  ':'FAIL'} ${name.padEnd(12)} ${Math.round((Date.now()-t0)/1000)}s  ${probe?JSON.stringify(probe):'no probe result'}${bad.length?'  errors: '+JSON.stringify(bad.slice(0,4)):''}`);
   if(!ok){fail++;if(r.status!==0||!probe)console.log(out.split('\n').filter(l=>/HARNESS FAIL|Error|error/.test(l)).slice(0,8).join('\n'));}
 }

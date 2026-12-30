@@ -35,9 +35,9 @@ jobs:
   # Audit IV e20 (2026-10-23): a page that does not compile is a BLANK site. This compiles every page (~15 s) and the deploy below
   # waits for it — a broken edit never reaches ptgc-ufo.com; the site stays on the last good version and GitHub e-mails the failure.
   # Audit VI item 4 (2026-10-28): compiling is not enough — a page that compiles but throws at mount (a renamed const, a hook
-  # misuse) was deployed blank and only Site check e-mailed about it two minutes later. The gate now also MOUNTS index.html's
-  # routes (home, #/ptgc, #/ufo, #/affiliates, #/ptgc at 390 px) in headless Chromium with the data APIs stubbed, exactly as
-  # site-check.yml does (same Playwright image, same tools/harness). ~2 min instead of ~25 s; the sibling pages stay on Site check.
+  # misuse) was deployed blank and only Site check e-mailed about it two minutes later. The gate now builds and MOUNTS all 11 cases
+  # across all five precompiled pages in headless Chromium with the data APIs stubbed, exactly as
+  # site-check.yml does (same Playwright image, same tools/harness). A failure on any of the five pages blocks the deploy.
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -54,12 +54,16 @@ jobs:
         working-directory: tools/harness
         run: node compile.js
 
-      - name: Mount the dashboard routes
+      - name: Precompile site into _site
+        working-directory: tools/harness
+        run: node build-site.js ../../_site
+
+      - name: Mount every precompiled page
         working-directory: tools/harness
         run: |
           npx tailwindcss -c tailwind.config.js -i tw.in.css -o tw.out.css > /dev/null 2>&1   # the harness's own stylesheet (tw.css itself is untouched; Site check verifies that one)
           export CHROME="$(ls -d /ms-playwright/chromium-*/chrome-linux/chrome | head -1)"
-          ONLY=home,ptgc,ufo,affiliates,ptgc-390 node ci-mount.js
+          SITE_DIR=../../_site node ci-mount.js
 
   deploy:
     needs: check
@@ -79,14 +83,15 @@ jobs:
       # burn archive on ptgc-ufo.com. Only what a browser asks for goes into _site/. Every page
       # reads data/*.json from raw.githubusercontent.com, so data/ is shipped only as a courtesy
       # for anyone linking ptgc-ufo.com/data/… — minus the burn archive and the generator cache.
-      - name: Assemble site
+      - name: Install build tools
+        working-directory: tools/harness
+        run: npm install --no-audit --no-fund
+
+      - name: Assemble and precompile site
+        working-directory: tools/harness
         run: |
-          set -e
-          rm -rf _site && mkdir -p _site/data
-          cp *.html *.css *.jsx *.png robots.txt sitemap.xml _site/   # h2.css + h2-header.jsx: the v2 header shared by the pages (2026-10-03)
-          cp -r logos _site/
-          find data -maxdepth 1 -name '*.json' ! -name 'ptgc-burns-*.json' ! -name 'ufo-ptgc-burns-cache.json' ! -name 'swap-volume-cache.json' ! -name 'top-stakers-cache.json' -exec cp {} _site/data/ \;
-          echo "site files:"; find _site -type f | wc -l; du -sh _site
+          node build-site.js ../../_site
+          echo "site files:"; find ../../_site -type f | wc -l; du -sh ../../_site
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5

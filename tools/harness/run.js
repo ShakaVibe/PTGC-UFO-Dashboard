@@ -8,9 +8,10 @@
 const fs=require('fs'),path=require('path'),http=require('http');
 const {chromium}=require('playwright-core');
 const REPO=path.resolve(__dirname,'..','..');   // repo root (tools/harness/../..)
+const SITE=process.env.SITE_DIR?path.resolve(process.env.SITE_DIR):REPO;   // SITE_DIR: serve precompiled _site/ instead of raw source
 const [route='#/',W='375',H='812',out='shot',actions='']=process.argv.slice(2);
 
-const html0=fs.readFileSync(path.join(REPO,process.env.HTML||'index.html'),'utf8');
+const html0=fs.readFileSync(path.join(SITE,process.env.HTML||'index.html'),'utf8');
 const html=html0
   .replace(/<script src="https:\/\/cdn\.tailwindcss\.com\/3\.4\.16"><\/script>/,'<link rel="stylesheet" href="/__tw.css">')
   .replace(/<link rel="stylesheet" href="tw\.css\?v=\d+">/,'<link rel="stylesheet" href="/__tw.css">')   // c13: the pages link the committed tw.css; the harness renders with its fresh build
@@ -44,9 +45,9 @@ const server=http.createServer((req,res)=>{
   const u=req.url.split('?')[0];
   if(u==='/'||u==='/index.html'){res.writeHead(200,{'content-type':'text/html'});return res.end(html);}
   if(u==='/__fonts.css'){res.writeHead(200,{'content-type':'text/css'});return res.end(fontCss);}
-  if(files[u]){res.writeHead(200,{'content-type':files[u][1]});return res.end(fs.readFileSync(path.join(__dirname,files[u][0])));}
+  if(files[u]){const fp=path.join(__dirname,files[u][0]);const alt=(u==='/__tw.css'&&!fs.existsSync(fp))?path.join(SITE,'tw.css'):fp;res.writeHead(200,{'content-type':files[u][1]});return res.end(fs.readFileSync(alt));}
   if(u.startsWith('/__font/')){const f=u.slice(8),fam=f.split('-')[0];const fp=path.join(FONT_DIR(fam+'/files'),f);if(fs.existsSync(fp)){res.writeHead(200,{'content-type':'font/woff2'});return res.end(fs.readFileSync(fp));}}
-  const p=path.join(REPO,decodeURIComponent(u));
+  const p=path.join(SITE,decodeURIComponent(u));
   if(fs.existsSync(p)&&fs.statSync(p).isFile()){res.writeHead(200,{'content-type':mime[path.extname(p)]||'application/octet-stream'});return res.end(fs.readFileSync(p));}
   res.writeHead(404);res.end('nf');
 });

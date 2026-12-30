@@ -3,7 +3,7 @@ name: Site check
 # Audit IV e20 (2026-10-23). On a push that touches a page: compile every page, check the committed tw.css matches the pages'
 # classes (a class with no rule in tw.css does nothing live — the 2026-10-22 Affiliates receipts icon), and mount every page in
 # headless Chromium with the data APIs stubbed (tools/harness). A red run = GitHub's failure e-mail to the owner. It does NOT block
-# the deploy — deploy.yml's own compile check does that. Locally: cd tools/harness && node compile.js && CHROME=… node ci-mount.js
+# the deploy — deploy.yml's own compile and mount checks do that. Locally: cd tools/harness && node compile.js && CHROME=… node ci-mount.js
 
 on:
   push:
@@ -46,8 +46,12 @@ jobs:
             exit 1
           fi
 
-      - name: Mount every page
+      - name: Precompile site into _site
+        working-directory: tools/harness
+        run: node build-site.js ../../_site
+
+      - name: Mount every precompiled page
         working-directory: tools/harness
         run: |
           export CHROME="$(ls -d /ms-playwright/chromium-*/chrome-linux/chrome | head -1)"
-          node ci-mount.js
+          SITE_DIR=../../_site node ci-mount.js
