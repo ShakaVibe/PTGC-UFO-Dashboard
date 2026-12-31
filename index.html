@@ -3468,8 +3468,10 @@
         const key=`${tokenAddress}-burnp-${cacheBucket()}`;
         if(burnPeriodsCache[key])return burnPeriodsCache[key];
 
-        const logs=await getLogsChunked(tokenAddress,[TRANSFER_TOPIC,null,BURN_TOPIC_PADDED],fromBlock,cur);
-        if(!logs)return null;
+        const allLogs=await getLogsChunked(tokenAddress,[TRANSFER_TOPIC,null,BURN_TOPIC_PADDED],fromBlock,cur);
+        if(!allLogs)return null;
+        /* AUD-30: UFO v2 windows contain only events emitted by v2, from its launch block onward. */
+        const logs=String(tokenAddress).toLowerCase()==='0x49ed499433bee42dd34c169470fef2c8f9fae6e6'?allLogs.filter(l=>l&&String(l.address||'').toLowerCase()==='0x49ed499433bee42dd34c169470fef2c8f9fae6e6'&&parseInt(l.blockNumber,16)>=26989200):allLogs;
         const acc={h12:0,h24:0,d7:0,d30:0,d90:0};
         for(const l of logs){
           const b=parseInt(l.blockNumber,16);
@@ -4745,6 +4747,10 @@
     // Get burn periods from cache for a token
     const getBurnPeriods=(token)=>{
       if(!burnHistoryCache||!burnHistoryCache[token])return null;   // unknown, not zero (the tiles print "—")
+      /* AUD-30: burn-summary's UFO section is the retired v1 archive. Only the contract this dashboard shows may supply periods. */
+      const expected=TOKENS[token]&&TOKENS[token].address;
+      const actual=burnHistoryCache[token].address;
+      if(!expected||typeof actual!=='string'||actual.toLowerCase()!==expected.toLowerCase())return null;
       const age=burnHistoryAgeMs();
       if(age!=null&&age>BURN_HISTORY_MAX_AGE_MS){
         if(!getBurnPeriods._warned){getBurnPeriods._warned=true;console.warn(`burn-summary.json is ${(age/86400000).toFixed(1)} days old; treating its period windows as unknown`);}
@@ -11111,6 +11117,22 @@
       return out;
     })();
     const _lpVolSave=()=>{const now=Date.now(),o={};for(const k in _lpVol){const e=_lpVol[k];if(e&&!e.soft&&e.pts!==undefined&&now-e.at<LP_SERIES_TTL)o[k]={at:e.at,pts:e.pts};}lsSet(LS.LP_VOL,o);};
+    /* AUD-22: last real GeckoTerminal curve per pool (live or from the pipeline file), kept up to 7 days and used
+       ONLY when a live read is refused. Normal reads still use the fresh file or the 30-minute cache. */
+    const LP_LAST_KEY='grays_lp_vol_last_v1',LP_LAST_TTL=7*86400000;
+    const _lpLast=(()=>{
+      const out={},now=Date.now();
+      for(const k0 of [LS.LP_VOL,LP_LAST_KEY]){
+        const v=lsGet(k0,x=>x&&typeof x==='object'&&!Array.isArray(x));
+        if(v)for(const k in v){const e=v[k];if(e&&typeof e.at==='number'&&now-e.at<LP_LAST_TTL&&Array.isArray(e.pts)&&e.pts.length>=4&&(!out[k]||e.at>=out[k].at))out[k]={at:e.at,pts:e.pts};}
+      }
+      return out;
+    })();
+    const _lpRemember=(k,at,pts)=>{
+      if(!isFinite(at)||Date.now()-at>=LP_LAST_TTL||!Array.isArray(pts)||pts.length<4)return;
+      if(!_lpLast[k]||at>=_lpLast[k].at)_lpLast[k]={at,pts};
+    };
+    const _lpLastSave=()=>{const now=Date.now(),o={};for(const k in _lpLast)if(now-_lpLast[k].at<LP_LAST_TTL)o[k]=_lpLast[k];lsSet(LP_LAST_KEY,o);};
     const _lpSleep=ms=>new Promise(res=>setTimeout(res,ms));
     let _lpChain=Promise.resolve(),_lpPauseUntil=0;
     /* GeckoTerminal's candles are SPARSE — an hour with no trade has no row (found live 2026-09-30: pTGC/UFO
@@ -11125,7 +11147,7 @@
       for(const c of list){const t=Number(c[0])*1000,v=parseFloat(c[5]);if(!isFinite(t)||!isFinite(v)||v<0)continue;const b=Math.floor(t/B)*B;if(bins.has(b))bins.set(b,bins.get(b)+v);}
       return[...bins.entries()].map(([t,v])=>({t,v:Math.round(v*100)/100}));
     };
-    const fetchPoolVol7d=(addr)=>{
+    const fetchPoolVol7d=(addr,onRefused)=>{
       const key=String(addr||'').toLowerCase();
       const hit=_lpVol[key];
       if(hit&&!hit.soft&&hit.pts!==undefined&&Date.now()-hit.at<LP_SERIES_TTL)return Promise.resolve(hit.pts);
@@ -11138,16 +11160,16 @@
           const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),8000);
           try{
             const r=await fetch(url,{signal:ctl.signal,headers:{accept:'application/json'}});
-            if(r.status===429||r.status>=500){soft=true;_lpPauseUntil=Date.now()+(r.status===429?8000:4000)*(attempt+1);continue;}
+            if(r.status===429||r.status>=500){soft=true;_lpPauseUntil=Date.now()+(r.status===429?8000:4000)*(attempt+1);if(onRefused&&attempt===0)onRefused();continue;}
             soft=false;
             if(!r.ok)break;   // 404: GeckoTerminal does not list this pool — final for the TTL
             pts=_lpParse(await r.json());
             break;
-          }catch(e){soft=true;_lpPauseUntil=Math.max(_lpPauseUntil,Date.now()+3000);}
+          }catch(e){soft=true;_lpPauseUntil=Math.max(_lpPauseUntil,Date.now()+3000);if(onRefused&&attempt===0)onRefused();}
           finally{clearTimeout(to);}
         }
         _lpVol[key]={at:Date.now(),pts,soft};
-        if(!soft)_lpVolSave();
+        if(!soft){_lpVolSave();if(pts){_lpRemember(key,Date.now(),pts);_lpLastSave();}}
         return pts;
       };
       const p=_lpChain.then(run,run);
@@ -11164,6 +11186,17 @@
     const PAIR_VOL_URL='https://raw.githubusercontent.com/shakavibe/PTGC-UFO-Dashboard/main/data/pair-volume-7d.json';
     const PAIR_VOL_MAX_AGE=36*3600*1000,PAIR_VOL_TTL=10*60*1000;
     let _pvFile=null,_pvAt=0,_pvP=null;
+    const pairVolValid=j=>!!(j&&j.schema===1&&j.pools&&typeof j.pools==='object'&&isFinite(Date.parse(j.generatedAt))&&j.binStart!=null&&isFinite(Number(j.binStart)));
+    const rememberPairVolFile=j=>{
+      if(!pairVolValid(j))return;
+      const B=Number(j.binMs)||6*3600000,start=Number(j.binStart);
+      for(const k in j.pools){
+        const e=j.pools[k];if(!e||!Array.isArray(e.v))continue;
+        const at=Date.parse(e.carried||j.generatedAt);
+        _lpRemember(k.toLowerCase(),at,e.v.map((v,i)=>({t:start+i*B,v:Number(v)||0})));
+      }
+      _lpLastSave();
+    };
     const fetchPairVolFile=()=>{
       if(_pvAt&&Date.now()-_pvAt<PAIR_VOL_TTL)return Promise.resolve(_pvFile);
       if(_pvP)return _pvP;
@@ -11171,9 +11204,22 @@
         _pvP=null;_pvAt=Date.now();
         const t=j&&Date.parse(j.generatedAt);
         _pvFile=(j&&j.schema===1&&j.pools&&typeof j.pools==='object'&&isFinite(t)&&Date.now()-t<PAIR_VOL_MAX_AGE&&isFinite(Number(j.binStart)))?j:null;
+        rememberPairVolFile(j);   // includes a file past 36 h, for the refusal fallback only
         return _pvFile;
       }).catch(()=>{_pvP=null;_pvAt=Date.now();_pvFile=null;return null;});
       return _pvP;
+    };
+    /* Second copy of the same pipeline file (same GeckoTerminal candles), published with the site. One read, shared. */
+    let _pvSiteP=null,_pvSiteAt=0;
+    const pairVolFallback=async key=>{
+      const cached=()=>{const e=_lpLast[key];return e&&Date.now()-e.at<LP_LAST_TTL?e.pts:null;};
+      const hit=cached();if(hit)return hit;
+      if(!_pvSiteP||Date.now()-_pvSiteAt>=PAIR_VOL_TTL){
+        _pvSiteAt=Date.now();
+        _pvSiteP=dataFetch('data/pair-volume-7d.json').then(r=>r.ok?r.json():null).then(j=>{rememberPairVolFile(j);return j;}).catch(()=>null);
+      }
+      await _pvSiteP;
+      return cached();
     };
     const pairVolFromFile=(file,key)=>{   // undefined = the file has no entry (read it live), null = not listed, else pts
       if(!file)return undefined;
@@ -11200,11 +11246,22 @@
           setSt(s=>{const n={...s};all.forEach(k=>{if(k in fromFile)n[k]=fromFile[k];else if(fresh(k))n[k]=_lpVol[k].pts;});return n;});   // the file and cached live answers paint at once
           const list=all.filter(k=>!(k in fromFile));
           let soft=false;
-          Promise.all(list.map(k=>fresh(k)?null:fetchPoolVol7d(k).then(pts=>{
-            if(!live)return;
-            if(_lpVol[k]&&_lpVol[k].soft){soft=true;return;}   // refused: stays "loading", tried again next round
-            setSt(s=>s[k]===pts?s:{...s,[k]:pts});
-          }))).then(()=>{
+          const settled=new Set(),fallbacks={};
+          const refuseAll=()=>Object.values(fallbacks).forEach(f=>f());   // the whole queue is paused: paint every queued pool's last real curve now
+          Promise.all(list.map(k=>{
+            if(fresh(k))return null;
+            const fallback=()=>pairVolFallback(k).then(prev=>{
+              if(live&&prev&&!settled.has(k))setSt(s=>settled.has(k)||s[k]===prev?s:{...s,[k]:prev});
+            }).catch(()=>{});
+            fallbacks[k]=fallback;
+            return fetchPoolVol7d(k,refuseAll).then(async pts=>{
+              if(!live)return;
+              if(_lpVol[k]&&_lpVol[k].soft){soft=true;await fallback();return;}   // refused: last real curve, or stays "loading"; tried again next round
+              settled.add(k);
+              delete fallbacks[k];
+              setSt(s=>s[k]===pts?s:{...s,[k]:pts});
+            });
+          })).then(()=>{
             if(!live)return;
             if(soft&&rounds++<3)timer=setTimeout(go,20000);
             else if(soft)setSt(s=>{const n={...s};list.forEach(k=>{const e=_lpVol[k];if(e&&e.soft&&n[k]===undefined)n[k]=null;});return n;});   // gave up: dashed
@@ -15027,7 +15084,27 @@
       
       const lpPf=measuredPoolFees(token,'24h');   // Audit V v24: per-pool fees read from the chain (null → the old volume × fee)
       const lpTokChg=data?.change??null;          // this token's own 24h change, for quote-side pools
-      const sorted=useMemo(()=>{if(!data?.pairs)return[];const pfv=p=>{const v=lpPf?lpPf.get(p.pairAddress):null;return v==null?-1:v;};const ch=p=>pairTokenChg(p,cfg.address,lpTokChg)??0;return[...data.pairs].sort((a,b)=>{let av,bv;switch(sortBy){case'ratio':av=a.liq>0?a.vol/a.liq:0;bv=b.liq>0?b.vol/b.liq:0;break;case'volume':av=a.vol;bv=b.vol;break;case'valuegen':if(lpPf){av=pfv(a);bv=pfv(b);}else{av=a.vol;bv=b.vol;}break;case'liquidity':av=a.liq;bv=b.liq;break;case'change':av=ch(a);bv=ch(b);break;case'txns':av=(a.txns?.h24?.buys||0)+(a.txns?.h24?.sells||0);bv=(b.txns?.h24?.buys||0)+(b.txns?.h24?.sells||0);break;default:av=a.vol;bv=b.vol}return sortDir==='desc'?bv-av:av-bv})},[data?.pairs,sortBy,sortDir,lpPf,lpTokChg,cfg.address]);
+      const sorted=useMemo(()=>{
+        if(!data?.pairs)return[];
+        /* AUD-28: anything the table prints as "—" sorts last in both directions; real zeros and negative changes stay numbers. */
+        const known=v=>v!=null&&v!==''&&isFinite(v);
+        const value=p=>{
+          const vol=!p._fromChain&&known(p.vol)?p.vol:null;
+          switch(sortBy){
+            case'ratio':return p.liq>0&&vol!=null?vol/p.liq:null;
+            case'valuegen':if(lpPf){const v=lpPf.get(p.pairAddress);return known(v)?v:null;}return vol;
+            case'liquidity':return known(p.liq)?p.liq:null;
+            case'change':return pairTokenChg(p,cfg.address,lpTokChg);
+            case'txns':{const h=p.txns?.h24;return !p._fromChain&&h&&known(h.buys)&&known(h.sells)?h.buys+h.sells:null;}
+            case'volume':default:return vol;
+          }
+        };
+        return[...data.pairs].sort((a,b)=>{
+          const av=value(a),bv=value(b),am=av==null,bm=bv==null;
+          if(am||bm)return am===bm?0:am?1:-1;
+          return sortDir==='desc'?bv-av:av-bv;
+        });
+      },[data?.pairs,sortBy,sortDir,lpPf,lpTokChg,cfg.address]);
       
       // Filter for RH Cores if enabled
       const filteredSorted=useMemo(()=>{
@@ -18852,7 +18929,12 @@
         const qs=new URLSearchParams(window.location.search);
         const p=qs.get('token');
         const o=qs.get('open');if(o==='swap'||o==='feed'){_bootOpen=o;qs.delete('open');}
-        if(_bootOpen&&!(p==='PTGC'||p==='UFO')){const rest=qs.toString();window.history.replaceState({},'',window.location.pathname+(rest?'?'+rest:'')+window.location.hash);}
+        if(_bootOpen&&!(p==='PTGC'||p==='UFO')){
+          const rest=qs.toString();
+          window.history.replaceState({},'',window.location.pathname+(rest?'?'+rest:'')+window.location.hash);
+          /* AUD-28: a dashboard hash can open it at once; Home and Affiliates cannot, so do not leave it armed for a later visit. */
+          if(routeFromHash().view!=='dashboard')_bootOpen=null;
+        }
         if(p==='PTGC'||p==='UFO'){
           let target={view:'dashboard',token:p,tab:'dashboard'};
           if(lsTake(LS.HANDOFF_VIEW)==='affiliates'){target={view:'affiliates',token:null,tab:'dashboard'};_affFrom=p;}   // c9: the page's Affiliates tab remembers its token
@@ -18877,6 +18959,18 @@
         window.addEventListener('hashchange',onHash);
         return()=>window.removeEventListener('hashchange',onHash);
       },[]);
+      /* AUD-28: keep the address in line with the page that rendered. replaceState adds no history entry. */
+      useEffect(()=>{
+        const h=window.location.hash||'';
+        if(!h||h==='#'||h==='#/')return;
+        const[seg1,seg2]=h.replace(/^#\/?/,'').toLowerCase().split('/');
+        let target=null;
+        if(seg1==='affiliates')return;
+        if(seg1==='ptgc'||seg1==='ufo'){
+          if(seg2&&seg2!=='dashboard'&&seg2!=='kpi'&&seg2!=='social')target='#/'+seg1;
+        }else target='#/';
+        if(target)window.history.replaceState(window.history.state,'',window.location.pathname+window.location.search+target);
+      },[route]);
       /* A new view or token is a new page: start at the top. Without this the scroll position
          carried over, so tapping a Home card (which sits ~500 px down the page) opened the
          dashboard already scrolled to the KPI tiles (Shaka, 2026-09-13). Tab changes inside a

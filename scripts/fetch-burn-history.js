@@ -16,7 +16,7 @@
  * - ptgc-burns-2026-h1.json, ptgc-burns-2026-h2.json, … (one file per half-year, from the burn's real block time)
  * Since 2026-10-24 (archive v2) every row from 2025-07 on is {b, i, t, a, f}: block, log index, real block time (ms),
  * amount, sender — see BURN ARCHIVE v2 below.
- * - ufo-burns.json (all UFO burns - small file)
+ * - ufo-burns.json (UFO v1 burns before the v2 launch - frozen, small file)
  * - holder-history.json (daily holder snapshots - THIS SCRIPT IS THE ONLY SOURCE)
  */
 
@@ -36,6 +36,12 @@ const UFO_ADDRESS = '0x456548A9B56eFBbD89Ca0309edd17a9E20b04018';
 // current-state read — holders, price, volume, pairs, transactions — must use this
 // so holder-history.json and the dashboard reflect the real token, not the dead one.
 const UFO_ADDRESS_NEW = '0x49eD499433Bee42DD34C169470feF2C8f9fAe6e6';
+/* AUD-30: first block with UFO v2 bytecode (portfolio.html UFO_LAUNCH_BLOCK), 2026-07-09T14:26:25Z.
+   Every retired v1 burn before this block stays counted. v1 is frozen here and no longer scanned hourly. */
+const UFO_V2_LAUNCH_BLOCK = 26989200;
+const UFO_V2_LAUNCH_MS = Date.parse('2026-07-09T14:26:25Z');
+const UFO_V1_LAST_BLOCK = UFO_V2_LAUNCH_BLOCK - 1;
+const UFO_V1_LAST_BLOCK_MS = Date.parse('2026-07-09T14:26:15Z');
 
 // LP Pairs (for identifying automated buyback burns)
 const PTGC_LP_PAIR = '0xf5a89a6487d62df5308cdda89c566c5b5ef94c11';
@@ -348,6 +354,54 @@ async function updateArchive(token, address, decimals, existing, rebuild, prev) 
   const toTs = (await blockTimes([to])).get(to);
   console.log(`  ${token}: ${fresh.length} burns in the re-read, ${newBurns} new; archive now ${burns.length} burns up to block ${to} (${new Date(toTs).toISOString()})`);
   return { burns, meta: { scannedTo: to, scannedToTs: toTs, rescannedFrom: from, recovery, newBurns, head } };
+}
+
+/* Return the retired v1 archive through the block before v2 launched.
+   Previously collected post-launch rows are preserved separately, never added to the frozen totals. */
+async function freezeUfoV1(dataDir, existing, rebuild, prev) {
+  const file = path.join(dataDir, 'ufo-burns.json');
+  if (!fs.existsSync(file)) throw new Error('UFO v1: data/ufo-burns.json is missing — refusing to replace its history with an empty frozen archive');
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const before = r => {
+    if (Number.isInteger(r.b)) return r.b < UFO_V2_LAUNCH_BLOCK;
+    if (Number.isFinite(r.t)) return r.t < UFO_V2_LAUNCH_MS;
+    throw new Error('UFO v1: a stored burn has neither a block nor a time — refusing to freeze an uncertain archive');
+  };
+  const already = !!(prev && prev.frozen && prev.cutoffBlock === UFO_V2_LAUNCH_BLOCK && prev.scannedTo === UFO_V1_LAST_BLOCK);
+  const post = (Array.isArray(stored.postLaunchBurns) ? stored.postLaunchBurns : []).concat(existing.filter(r => !before(r)));
+  const postMap = new Map();
+  for (const r of post) postMap.set(Number.isInteger(r.b) ? burnKey(r) : JSON.stringify(r), r);
+
+  let burns = existing.filter(before);
+  let meta;
+  if (already && !rebuild) {
+    meta = { ...prev, scannedToTs: UFO_V1_LAST_BLOCK_MS, rescannedFrom: null, recovery: false, newBurns: 0 };
+  } else {
+    // Only if the stored archive never reached the cutoff: fill just the missing pre-launch range.
+    if (!already && !(prev && Number.isInteger(prev.scannedTo) && prev.scannedTo >= UFO_V1_LAST_BLOCK)) {
+      const known = rebuild ? rebuild.toBlock : (prev && Number.isInteger(prev.scannedTo) ? prev.scannedTo : null);
+      if (known == null) throw new Error('UFO v1: no record of how far the archive was scanned — refusing to freeze it');
+      if (known < UFO_V1_LAST_BLOCK) {
+        const fresh = await scanBurns(UFO_ADDRESS, UFO_DECIMALS, known + 1, UFO_V1_LAST_BLOCK, { label: 'UFO v1' });
+        const map = new Map(burns.map(r => [Number.isInteger(r.b) ? burnKey(r) : JSON.stringify(r), r]));
+        for (const r of fresh) map.set(burnKey(r), r);
+        burns = [...map.values()];
+        burns.sort((x, y) => (y.t - x.t) || ((y.b || 0) - (x.b || 0)) || ((y.i || 0) - (x.i || 0)));
+      }
+    }
+    meta = { scannedTo: UFO_V1_LAST_BLOCK, scannedToTs: UFO_V1_LAST_BLOCK_MS, rescannedFrom: null, recovery: false, newBurns: 0 };
+    Object.assign(meta, await reconcileArchive('UFO v1', UFO_ADDRESS, UFO_DECIMALS, burns, meta, null));
+    if (!meta.reconcile || meta.reconcile.ok !== true) {
+      throw new Error('UFO v1: the archive before the v2 launch could not be matched to the burn address balance — not freezing it; files left untouched');
+    }
+  }
+  Object.assign(meta, {
+    frozen: true,
+    cutoffBlock: UFO_V2_LAUNCH_BLOCK,
+    cutoffTime: new Date(UFO_V2_LAUNCH_MS).toISOString()
+  });
+  console.log('\nUFO v1: frozen at block ' + UFO_V1_LAST_BLOCK + ', before v2 launched at block ' + UFO_V2_LAUNCH_BLOCK + '; ' + burns.length + ' burns kept, ' + postMap.size + ' later v1 records preserved separately and not counted. No hourly v1 scan.');
+  return { burns, meta, postLaunchBurns: [...postMap.values()] };
 }
 
 /* Archive sum vs balanceOf(0x…369) at the archive's last block. */
@@ -725,7 +779,26 @@ async function main() {
   console.log('Started:', new Date().toISOString());
   console.log('='.repeat(60));
   
-  const dataDir = path.join(__dirname, '..', 'data');
+  let dataDir = path.join(__dirname, '..', 'data');
+  // node scripts/fetch-burn-history.js --dry-run [--dry-run-dir=/absolute/empty/path]
+  if (process.argv.includes('--dry-run')) {
+    const source = dataDir;
+    const arg = process.argv.find(a => a.startsWith('--dry-run-dir='));
+    const target = arg ? path.resolve(arg.slice('--dry-run-dir='.length)) : fs.mkdtempSync(path.join(require('os').tmpdir(), 'burn-history-dry-run-'));
+    const canonical = p => fs.existsSync(p) ? fs.realpathSync(p) : path.join(canonical(path.dirname(p)), path.basename(p));
+    const srcReal = canonical(source), dstReal = canonical(target);
+    if (dstReal === srcReal || dstReal.startsWith(srcReal + path.sep)) throw new Error('dry-run output must be outside the data directory');
+    if (arg && fs.existsSync(target) && fs.readdirSync(target).length) throw new Error('dry-run output directory must be empty: ' + target);
+    fs.mkdirSync(target, { recursive: true });
+    for (const name of fs.readdirSync(source)) {
+      if (['burn-summary.json', 'ufo-burns.json', 'holder-history.json', 'holder-ranks.json'].includes(name) || /^ptgc-burns-.*\.json$/.test(name)) {
+        fs.copyFileSync(path.join(source, name), path.join(target, name));
+      }
+    }
+    dataDir = target;
+    console.log('DRY RUN: reading live data and writing only to ' + target);
+    if (!arg) process.on('exit', () => fs.rmSync(target, { recursive: true, force: true }));
+  }
   console.log(`\nData directory: ${dataDir}`);
   console.log(`Script directory: ${__dirname}`);
   
@@ -766,12 +839,11 @@ async function main() {
   await delay(500);
   
   const ufoPrev = existingSummary?.UFO?.archive || null;
-  const ufoRun = await updateArchive('UFO', UFO_ADDRESS, UFO_DECIMALS, existingUFOBurns, ufoRebuild, ufoPrev);
+  const ufoRun = await freezeUfoV1(dataDir, existingUFOBurns, ufoRebuild, ufoPrev);
   const ufoBurns = ufoRun.burns;
-  Object.assign(ufoRun.meta, await reconcileArchive('UFO', UFO_ADDRESS, UFO_DECIMALS, ufoBurns, ufoRun.meta, ufoPrev));
-  await delay(500);
   const ptgcAsOf = ptgcRun.meta.scannedToTs ?? Date.now();
-  const ufoAsOf = ufoRun.meta.scannedToTs ?? Date.now();
+  // Rolling windows still end now, not at the frozen historical cutoff.
+  const ufoAsOf = ptgcAsOf;
   
   // ============================================
   // IDENTIFY BUYBACK BURNS (from LP pairs)
@@ -975,12 +1047,18 @@ async function main() {
   
   const ufoFilePath = path.join(dataDir, 'ufo-burns.json');
   const ufoFileData = {
+    address: UFO_ADDRESS,
+    frozen: true,
+    cutoffBlock: UFO_V2_LAUNCH_BLOCK,
+    cutoffTime: new Date(UFO_V2_LAUNCH_MS).toISOString(),
     burnCount: ufoBurns.length,
     totalBurned: ufoTotal,
-    burns: ufoBurns.map(rowOut)
+    burns: ufoBurns.map(rowOut),
+    // Historical residual v1 burns collected before this archive was frozen. Not included in the totals above.
+    postLaunchBurns: ufoRun.postLaunchBurns.map(rowOut)
   };
-  
-  writeFileAtomic(ufoFilePath, JSON.stringify(ufoFileData));
+  const ufoFileText = JSON.stringify(ufoFileData);
+  if (!fs.existsSync(ufoFilePath) || fs.readFileSync(ufoFilePath, 'utf8') !== ufoFileText) writeFileAtomic(ufoFilePath, ufoFileText);
   const ufoFileSizeMB = (fs.statSync(ufoFilePath).size / (1024 * 1024)).toFixed(2);
   console.log(`  Written: ${ufoFilePath} (${ufoFileSizeMB} MB, ${ufoBurns.length} burns)`);
   
@@ -1000,7 +1078,8 @@ async function main() {
     rescannedFrom: m.rescannedFrom,
     recovery: m.recovery,
     reconcile: m.reconcile,
-    lastReconciledBlock: m.lastReconciledBlock
+    lastReconciledBlock: m.lastReconciledBlock,
+    ...(m.frozen ? { frozen: true, cutoffBlock: m.cutoffBlock, cutoffTime: m.cutoffTime } : {})
   });
   const summaryData = {
     lastUpdated: new Date().toISOString(),
@@ -1066,6 +1145,7 @@ async function main() {
     
     // UFO burned via automated buybacks (from LP swaps)
     UFOBuybacks: {
+      address: UFO_ADDRESS,
       totalBurned: ufoBuybackTotal,
       burnCount: ufoBuybackBurns.length,
       periods: ufoBuybackPeriods
@@ -1257,4 +1337,5 @@ if (require.main === module) {
 
 // For tools/rebuild-burn-archive.js — the rebuild uses exactly this code to read the chain.
 module.exports = { scanBurns, blockTimes, headBlock, burnAddressBalance, rpcCall, getPeriodKey, listPeriodFiles, loadExistingBurns,
-  PTGC_ADDRESS, UFO_ADDRESS, PTGC_DECIMALS, UFO_DECIMALS, CONFIRM_BLOCKS, RECONCILE_TOLERANCE, REBUILD_PREFIX };
+  PTGC_ADDRESS, UFO_ADDRESS, PTGC_DECIMALS, UFO_DECIMALS, CONFIRM_BLOCKS, RECONCILE_TOLERANCE, REBUILD_PREFIX,
+  freezeUfoV1, UFO_V2_LAUNCH_BLOCK };

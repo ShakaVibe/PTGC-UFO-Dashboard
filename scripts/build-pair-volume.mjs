@@ -86,7 +86,24 @@ async function main() {
   let prev = null;
   try { prev = JSON.parse(fs.readFileSync(OUT, 'utf8')); } catch (e) { /* first run */ }
 
-  const seen = new Map();
+  // AUD-22: index.html always shows these core pools, even when DexScreener drops them.
+  // Read them first, from the same candles, so visitors never need a browser call for them.
+  const core = [
+  { token: 'UFO', addr: '0xe221e6fc30e5787f0d551f980b4da1055d832a03', name: 'UFO/WPLS' },
+  { token: 'UFO', addr: '0x145bc3a8a5ec0c84061511a5db6023360cadf654', name: 'UFO/PLSX' },
+  { token: 'UFO', addr: '0xc4434600f1f263ee38c38dfe32c8def8c0047c0b', name: 'UFO/WETH' },
+  { token: 'UFO', addr: '0xf7d75a0bbe1ef90cda220dea7450105a956abf19', name: 'UFO/INC' },
+  { token: 'UFO', addr: '0x9abd84eae174c6cf7fbf67cbb550930845866e05', name: 'UFO/HEX' },
+  { token: 'UFO', addr: '0x1693b411ca2df63c15292ad1fccf8ff06a643b25', name: 'UFO/PRVX' },
+  { token: 'UFO', addr: '0xe61aa9a9b7a13ceedeaa8d26bff5222003a40634', name: 'UFO/eHEX' },
+  { token: 'PTGC', addr: '0xf5a89a6487d62df5308cdda89c566c5b5ef94c11', name: 'pTGC/WPLS' },
+  { token: 'PTGC', addr: '0xdb08cc9f70725b30204355a39a92ace9266c3819', name: 'pTGC/PLSX' },
+  { token: 'PTGC', addr: '0x0d68d64c70e204c1cff6180b5ec656a7840d8131', name: 'pTGC/INC' },
+  { token: 'PTGC', addr: '0xdc995338cf3f84b92ec6015bbb19c036f16bf9d5', name: 'pTGC/HEX' },
+  { token: 'PTGC', addr: '0x0057604c09007b8d020931ba507f8591bc4e8658', name: 'pTGC/eHEX' },
+  { token: 'PTGC', addr: '0x975c7ab1dae5c97327ef7019587dffc66096f5d8', name: 'pTGC/PRVX' },
+  ];
+  const seen = new Map(core.map(p => [p.addr, p]));
   for (const [token, addr] of Object.entries(TOKENS)) {
     const list = await poolsFor(token, addr);
     for (const p of list) if (!seen.has(p.addr)) seen.set(p.addr, p);   // the PTGC/UFO pool is in both lists

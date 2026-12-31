@@ -102,8 +102,47 @@ const H2TabBand=({token,vars,active,navTo,mini,miniOn})=>{
    name, address, Day pill, price + 24h change, the three stats, BUY / SELL + SWITCH — then the band.
    Every figure is the page's own (same variables the classic header prints); `renderPrice(p,cls)` is
    the page's Price component so sub-micro prices keep their notation. */
+/* AUD-28: when DexScreener gives the page no price, read the same reserves as index.html's priceFromChain:
+   the token's WPLS pool, converted with the WPLS/DAI and WPLS/USDC pools. No DexScreener request. */
+const H2_CHAIN_PAIRS={
+  PTGC:{token:'0x94534eeee131840b1c0f61847c572228bdfdde93',pair:'0xf5a89a6487d62df5308cdda89c566c5b5ef94c11'},
+  UFO:{token:'0x49ed499433bee42dd34c169470fef2c8f9fae6e6',pair:'0xe221e6fc30e5787f0d551f980b4da1055d832a03'}
+};
+const h2ChainRead=async pair=>{
+  const call=async data=>{
+    const body={jsonrpc:'2.0',method:'eth_call',params:[{to:pair,data},'latest'],id:1};
+    if(typeof rpcFetch==='function')return await rpcFetch(body);
+    return null;
+  };
+  const[t0,rs]=await Promise.all([call('0x0dfe1681'),call('0x0902f1ac')]);
+  if(!t0?.result||!/^0x[0-9a-fA-F]{64}$/.test(t0.result)||!rs?.result||!/^0x[0-9a-fA-F]{128,}$/.test(rs.result))return null;
+  const h=rs.result.slice(2);
+  return{token0:('0x'+t0.result.slice(-40)).toLowerCase(),r0:BigInt('0x'+h.slice(0,64)),r1:BigInt('0x'+h.slice(64,128))};
+};
+const h2ChainQuote=async token=>{
+  const cfg=H2_CHAIN_PAIRS[token];if(!cfg)return null;
+  try{
+    const wpls='0xa1077a294dde1b09bb078844df40758a5d0f9a27';
+    const stable=[{pair:'0xe56043671df55de5cdf8459710433c10324de0ae',dec:18},{pair:'0x6753560538eca67617a9ce605178f788be7e524e',dec:6}];
+    const[p,...st]=await Promise.all([h2ChainRead(cfg.pair),...stable.map(o=>h2ChainRead(o.pair).catch(()=>null))]);
+    if(!p)return null;
+    const got=[];
+    st.forEach((s,i)=>{
+      if(!s)return;
+      const is0=s.token0===wpls,[w,u]=is0?[s.r0,s.r1]:[s.r1,s.r0];
+      if(w<=0n)return;
+      const v=(Number(u)/Math.pow(10,stable[i].dec))/(Number(w)/1e18);
+      if(isFinite(v)&&v>0)got.push(v);
+    });
+    if(!got.length)return null;
+    const is0=p.token0===cfg.token,[t,w]=is0?[p.r0,p.r1]:[p.r1,p.r0];
+    if(t<=0n)return null;
+    const ratio=Number(w)/Number(t),pls=got.reduce((a,b)=>a+b,0)/got.length,price=ratio*pls;
+    return isFinite(price)&&price>0?{price,ratio,change:null}:null;
+  }catch(e){return null;}
+};
 const SiteHeaderV2=(p)=>{
-  const{token,logo,otherLogo,address,data,loading,hdrDaysOld,copied,copyAddress,plsRatio,xToATH,xToPenny,fmtX,renderPrice,onBack,onSwitch,onBuy,navTo,active}=p;
+  const{token,logo,otherLogo,address,data:pageData,loading,hdrDaysOld,copied,copyAddress,plsRatio:pagePlsRatio,xToATH:pageXToATH,xToPenny:pageXToPenny,athPrice,fmtX,renderPrice,onBack,onSwitch,onBuy,navTo,active}=p;
   const sc=useH2Scale();
   React.useEffect(()=>{document.documentElement.dataset.tok=token;},[token]);   // 2026-10-06: the pages' metallic titles read html[data-tok] (gold on PTGC, green on UFO)
   const[scrolled,setScrolled]=React.useState(false);
@@ -113,6 +152,22 @@ const SiteHeaderV2=(p)=>{
     on();window.addEventListener('scroll',on,{passive:true});
     return()=>window.removeEventListener('scroll',on);
   },[]);
+  const needChain=!loading&&!(pageData?.price>0)&&!!H2_CHAIN_PAIRS[token]&&String(address||'').toLowerCase()===H2_CHAIN_PAIRS[token].token;
+  const[chainQuote,setChainQuote]=React.useState(null);
+  React.useEffect(()=>{
+    if(!needChain){setChainQuote(null);return;}
+    let live=true;
+    const load=()=>h2ChainQuote(token).then(q=>{if(live&&q)setChainQuote({token,...q});});
+    load();
+    const id=setInterval(()=>{if(!document.hidden)load();},60000);
+    return()=>{live=false;clearInterval(id);};
+  },[needChain,token]);
+  const fallback=needChain&&chainQuote&&chainQuote.token===token?chainQuote:null;
+  const data=fallback?{...(pageData||{}),price:fallback.price,change:null}:pageData;
+  const dash='\u2014';
+  const plsRatio=fallback?fallback.ratio.toFixed(2):pagePlsRatio;
+  const xToATH=fallback?(athPrice>fallback.price?(athPrice/fallback.price).toFixed(1):dash):pageXToATH;
+  const xToPenny=fallback?(fallback.price<0.01?(0.01/fallback.price).toFixed(1):dash):pageXToPenny;
   const changeKnown=data?.change!=null&&!isNaN(data.change);
   const priceUp=changeKnown&&data.change>=0;
   const chgCls=changeKnown?(priceUp?'up':'dn'):'na';

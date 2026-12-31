@@ -763,8 +763,10 @@ const OUT_PATH = process.env.OUT_PATH || 'data/value-generated.json';
       if(!B)return null;
       const launch=B.launch;
       const fromBlock=Math.max(0,B['90d'],launch);
-      const logs=await getLogsChunked(tokenAddress,[TRANSFER_TOPIC,null,BURN_TOPIC_PADDED],fromBlock,cur);
-      if(!logs)return null;
+      const allLogs=await getLogsChunked(tokenAddress,[TRANSFER_TOPIC,null,BURN_TOPIC_PADDED],fromBlock,cur);
+      if(!allLogs)return null;
+      /* AUD-30: UFO v2 windows contain only events emitted by v2, from its launch block onward. */
+      const logs=String(tokenAddress).toLowerCase()==='0x49ed499433bee42dd34c169470fef2c8f9fae6e6'?allLogs.filter(l=>l&&String(l.address||'').toLowerCase()==='0x49ed499433bee42dd34c169470fef2c8f9fae6e6'&&parseInt(l.blockNumber,16)>=26989200):allLogs;
       const acc={h12:0,h24:0,d7:0,d30:0,d90:0};
       for(const l of logs){
         const b=parseInt(l.blockNumber,16);
