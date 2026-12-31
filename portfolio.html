@@ -1107,6 +1107,8 @@
   <!-- the v2 site header pieces (h2-header.jsx) — shared with calculators.html; Babel runs it before the block below -->
   <script type="text/babel" data-presets="react" src="h2-header.jsx?v=5"></script>
   <script type="text/babel" data-presets="react">
+    /* AUD-25: explorer links accept only 0x + 64 hex characters. */
+    const txScanUrl=h=>{const s=String(h??'');return /^0x[0-9a-fA-F]{64}$/.test(s)?'https://scan.pulsechain.com/tx/'+encodeURIComponent(s):undefined;};
     const {useState,useEffect,useMemo}=React;
     
     // ===== Minimal TOKENS config (logos and pair addresses needed by portfolio) =====
@@ -3037,7 +3039,7 @@
         <div className="px">{px!=null?<>{fmtPriceNode(px)}<small>per {r.tok}</small></>:<span className="na">{'\u2014'}</span>}</div>
         <div className="tm">{pftTm(r.t)}</div>
         <div className="v">{fmtDollar(r.usd)}<small>{PFT_VAL[r.type]||'value'}</small></div>
-        <a className="lk" href={`https://scan.pulsechain.com/tx/${r.h}`} target="_blank" rel="noopener noreferrer" title="Open on PulseScan" aria-label="Open this transaction on PulseScan">{'↗'}</a>
+        <a className="lk" href={txScanUrl(r.h)} target="_blank" rel="noopener noreferrer" title="Open on PulseScan" aria-label="Open this transaction on PulseScan">{'↗'}</a>
       </div>);};
     const PfTxColh=()=><div className="pf2-colh" aria-hidden="true"><span></span><span>ACTION</span><span>WALLET</span><span>PRICE</span><span>TIME</span><span className="r">VALUE</span><span></span></div>;
     /* the "copied ✓" flash shared by the feed and the day window: returns [copiedId, copy(r)] */

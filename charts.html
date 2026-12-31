@@ -510,7 +510,7 @@ function h2Boot() {
   // c3 (Audit III, 2026-10-07): the band's scroll cue + the active tab centred — the static twin of index.html's H2Cues / h2CenterActiveTab
   const band = v.querySelector('.h2-tabband'), row = v.querySelector('.h2-tabrow');
   if (band && row && !band.querySelector('.h2-cue')) {
-    const mk = (side, ch) => { const d = document.createElement('div'); d.className = 'h2-cue h2-cue-' + side; d.setAttribute('aria-hidden', 'true'); d.dataset.on = '0'; d.innerHTML = '<span>' + ch + '</span>'; band.appendChild(d); return d; };
+    const mk = (side, ch) => { const d = document.createElement('div'); d.className = 'h2-cue h2-cue-' + side; d.setAttribute('aria-hidden', 'true'); d.dataset.on = '0'; d.innerHTML = '<span>' + escHtml(ch) + '</span>'; band.appendChild(d); return d; };
     const L = mk('l', '\u2039'), R = mk('r', '\u203A');
     const upd = () => { L.dataset.on = row.scrollLeft > 2 ? '1' : '0'; R.dataset.on = row.scrollLeft + row.clientWidth < row.scrollWidth - 2 ? '1' : '0'; };
     row.addEventListener('scroll', upd, { passive: true }); window.addEventListener('resize', upd);
@@ -575,7 +575,7 @@ function setPriceEl(el, p) {
   if (!el) return;
   const vis = fmtPrice(p);
   if (p > 0 && p < 0.0001) {
-    el.innerHTML = '<span class="sr-only">' + fullPriceText(p) + '</span><span aria-hidden="true" class="select-none">' + vis + '</span>';
+    el.innerHTML = '<span class="sr-only">' + escHtml(fullPriceText(p)) + '</span><span aria-hidden="true" class="select-none">' + escHtml(vis) + '</span>';
   } else {
     el.textContent = vis;
   }
@@ -1336,7 +1336,7 @@ function renderRange() {
 function renderPresets() {
   const el = document.getElementById('presetBtns');
   el.innerHTML = PRESETS.map((p, i) =>
-    `<button class="preset-btn" data-idx="${i}">${p.label}</button>`
+    `<button class="preset-btn" data-idx="${i}">${escHtml(p.label)}</button>`
   ).join('');
   el.querySelectorAll('.preset-btn').forEach(b => {
     b.onclick = () => {
@@ -1364,7 +1364,7 @@ function updatePresetHighlight() {
 function renderButtons() {
   const el = document.getElementById('tokenBtns');
   el.innerHTML = Object.entries(TOKENS).map(([k, t]) =>
-    `<button class="token-btn${t.on ? ' selected' : ''}" data-k="${k}" style="--tc:${t.color}"><img class="tl" src="${t.logo}" alt="${t.sym}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"/><span class="tf" style="background:${t.color}">${t.sym[0]}</span><span class="tn">${t.sym}</span><span class="td"></span></button>`
+    `<button class="token-btn${t.on ? ' selected' : ''}" data-k="${escHtml(k)}" style="--tc:${escHtml(t.color)}"><img class="tl" src="${escHtml(t.logo)}" alt="${escHtml(t.sym)}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"/><span class="tf" style="background:${escHtml(t.color)}">${escHtml(t.sym[0])}</span><span class="tn">${escHtml(t.sym)}</span><span class="td"></span></button>`
   ).join('');
   el.querySelectorAll('.token-btn').forEach(b => {
     b.onclick = () => {
@@ -1459,6 +1459,9 @@ async function fetchRetry(url, retries = 3, delayMs = 1000, externalSignal, head
   return null;
 }
 
+
+/* AUD-25: escape text interpolated into innerHTML. */
+function escHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function setStatus(msg) { document.getElementById('statusTxt').innerHTML = msg }
 function setLoadMsg(msg) {
   if (document.getElementById('loadOverlay').dataset.staticError) return;
@@ -1549,11 +1552,11 @@ function externalChartTip(context) {
   }) + (daily ? ' UTC' : '');
   el.innerHTML =
     '<div style="display:flex;align-items:center;gap:9px;background:rgba(10,10,10,0.96);border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:9px 12px;font-family:\'JetBrains Mono\',monospace;box-shadow:0 6px 24px rgba(0,0,0,0.55)">' +
-      '<img src="' + (tk.logo || '') + '" alt="" style="width:26px;height:26px;border-radius:50%;object-fit:cover;flex:0 0 auto;background:rgba(255,255,255,0.05)" onerror="this.style.visibility=\'hidden\'"/>' +
+      '<img src="' + escHtml(tk.logo || '') + '" alt="" style="width:26px;height:26px;border-radius:50%;object-fit:cover;flex:0 0 auto;background:rgba(255,255,255,0.05)" onerror="this.style.visibility=\'hidden\'"/>' +
       '<div style="line-height:1.3">' +
-        '<div style="font-size:12px;font-weight:700;color:#fff">' + (tk.sym || dp.dataset.label || '') + '</div>' +
-        '<div style="font-size:15px;font-weight:800;color:' + color + '">' + pct + '</div>' +
-        '<div style="font-size:9px;color:rgba(255,255,255,0.42);letter-spacing:.4px;margin-top:1px">' + when + '</div>' +
+        '<div style="font-size:12px;font-weight:700;color:#fff">' + escHtml(tk.sym || dp.dataset.label || '') + '</div>' +
+        '<div style="font-size:15px;font-weight:800;color:' + escHtml(color) + '">' + escHtml(pct) + '</div>' +
+        '<div style="font-size:9px;color:rgba(255,255,255,0.42);letter-spacing:.4px;margin-top:1px">' + escHtml(when) + '</div>' +
       '</div>' +
     '</div>';
   const rect = chart.canvas.getBoundingClientRect();
@@ -1909,7 +1912,7 @@ async function go() {
       for (const [k, t] of failed) {
         if (currentGen !== fetchGeneration) break;
         let data = null;
-        setStatus(`<span class="dot spin"></span>Retrying ${t.sym}...`);
+        setStatus(`<span class="dot spin"></span>Retrying ${escHtml(t.sym)}...`);
 
         if (t.source === 'cc') {
           /* ── CoinGecko retry (static daily / live intraday) ── */
@@ -2016,13 +2019,13 @@ function updateStatusLine() {
     const asOf = newest ? new Date(newest).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '?';
     let msg;
     if (ageMs <= STATUS_STALE_MS) msg = `<span class="dot live"></span>${_statusFromCache ? 'Cached' : 'Live'} \u00B7 ${ok}/${total} tokens`;
-    else msg = `<span class="dot" style="background:#eab308"></span><span style="color:#eab308">${_statusFromCache ? 'Cached \u00B7 ' : ''}as of ${asOf}</span> \u00B7 ${ok}/${total} tokens`;
-    if (still.length) msg += ` \u00B7 <span style="color:#ef4444">${still.join(', ')} unavailable</span>`;
-    if (limited.length) msg += ` \u00B7 <span style="color:#eab308">${limited.join(', ')} limited data</span>`;
-    if (coarse.length) msg += ` \u00B7 <span style="color:#eab308">${coarse.join(', ')} daily candles</span>`;
-    if (carried.length) msg += ` \u00B7 <span style="color:#eab308">${carried.join(', ')} carried forward (builder could not refresh)</span>`;
+    else msg = `<span class="dot" style="background:#eab308"></span><span style="color:#eab308">${_statusFromCache ? 'Cached \u00B7 ' : ''}as of ${escHtml(asOf)}</span> \u00B7 ${ok}/${total} tokens`;
+    if (still.length) msg += ` \u00B7 <span style="color:#ef4444">${still.map(escHtml).join(', ')} unavailable</span>`;
+    if (limited.length) msg += ` \u00B7 <span style="color:#eab308">${limited.map(escHtml).join(', ')} limited data</span>`;
+    if (coarse.length) msg += ` \u00B7 <span style="color:#eab308">${coarse.map(escHtml).join(', ')} daily candles</span>`;
+    if (carried.length) msg += ` \u00B7 <span style="color:#eab308">${carried.map(escHtml).join(', ')} carried forward (builder could not refresh)</span>`;
     const shortS = Object.values(TOKENS).filter(t => t.on && t._data && t._data.length >= 2 && !t._limited).map(t => [t.sym, seriesSinceLabel(t._data)]).filter(x => x[1]);   // e28
-    if (shortS.length) msg += ` \u00B7 <span style="color:#eab308">${shortS.map(x => x[0] + ' ' + x[1]).join(', ')}</span>`;
+    if (shortS.length) msg += ` \u00B7 <span style="color:#eab308">${shortS.map(x => escHtml(x[0]) + ' ' + escHtml(x[1])).join(', ')}</span>`;
     if (_statusUpdating) msg += ` \u00B7 <span class="dot spin"></span><span style="color:rgba(255,255,255,0.45)">updating</span>`;
     setStatus(msg);
     document.getElementById('statusTime').textContent = newest ? `data to ${new Date(newest).toLocaleTimeString()}` : '';
@@ -2576,7 +2579,7 @@ function sparkSVG(prices, color, id) {
   let line = `M${x(0).toFixed(2)},${y(prices[0]).toFixed(2)}`;
   for (let i = 1; i < n; i++) line += ` L${x(i).toFixed(2)},${y(prices[i]).toFixed(2)}`;
   const area = `${line} L${W},${H} L0,${H} Z`;
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity="0.30"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs><path d="${area}" fill="url(#${id})"/><path d="${line}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${escHtml(color)}" stop-opacity="0.30"/><stop offset="1" stop-color="${escHtml(color)}" stop-opacity="0"/></linearGradient></defs><path d="${area}" fill="url(#${id})"/><path d="${line}" fill="none" stroke="${escHtml(color)}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
 }
 let _summaryPending = false;
 function renderSummary() {
@@ -2593,9 +2596,9 @@ function _doRenderSummary() {
   const items = getShareItems(false);
   el.innerHTML = items.map((it, idx) => {
     const up = it.pct >= 0;
-    const limitedBadge = it.limited ? '<span class="card-limited">24H ONLY</span>' : it.coarse ? '<span class="card-limited">DAILY</span>' : it.since ? `<span class="card-limited" style="color:#eab308">${it.since.toUpperCase()}</span>` : '';   // e28
+    const limitedBadge = it.limited ? '<span class="card-limited">24H ONLY</span>' : it.coarse ? '<span class="card-limited">DAILY</span>' : it.since ? `<span class="card-limited" style="color:#eab308">${escHtml(it.since.toUpperCase())}</span>` : '';   // e28
     const spark = sparkSVG(it.spark, it.color, `spark-grad-${idx}`);
-    return `<div class="card" style="--cc:${it.color}"><div class="card-top"><img src="${it.logo}" alt="${it.sym}" onerror="this.style.display='none'"/><span class="card-sym">${it.sym}</span></div><div class="card-chg ${up ? 'up' : 'dn'}">${up ? '+' : ''}${it.pct.toFixed(2)}%</div><div class="card-price">${it.ps}</div>${spark ? `<div class="card-spark">${spark}</div>` : ''}${limitedBadge}</div>`;
+    return `<div class="card" style="--cc:${escHtml(it.color)}"><div class="card-top"><img src="${escHtml(it.logo)}" alt="${escHtml(it.sym)}" onerror="this.style.display='none'"/><span class="card-sym">${escHtml(it.sym)}</span></div><div class="card-chg ${up ? 'up' : 'dn'}">${up ? '+' : ''}${it.pct.toFixed(2)}%</div><div class="card-price">${escHtml(it.ps)}</div>${spark ? `<div class="card-spark">${spark}</div>` : ''}${limitedBadge}</div>`;
   }).join('');
 }
 
@@ -2746,7 +2749,7 @@ function renderShareCards() {
   const items = getShareItems(false);
   el.innerHTML = items.map(i => {
     const up = i.pct >= 0;
-    return `<div class="share-card-item" style="--cc:${i.color}"><div style="display:flex;align-items:center;gap:8px"><img src="${i.logo}" alt="${i.sym}" style="width:32px;height:32px;border-radius:50%;border:1px solid rgba(255,255,255,0.1)" onerror="this.style.display='none'"/><span style="font-size:15px;font-weight:700;color:${i.color};font-family:'JetBrains Mono',monospace">${i.sym}</span>${i.since ? `<span style="font-size:11px;color:#eab308;font-family:'JetBrains Mono',monospace">${i.since}</span>` : ''}</div><div style="font-size:20px;font-weight:800;color:${up ? '#22c55e' : '#ef4444'};font-family:'JetBrains Mono',monospace;margin-top:4px">${up ? '+' : ''}${i.pct.toFixed(2)}%</div><div style="font-size:12px;color:rgba(255,255,255,0.7);font-family:'JetBrains Mono',monospace">${i.ps}</div></div>`;
+    return `<div class="share-card-item" style="--cc:${escHtml(i.color)}"><div style="display:flex;align-items:center;gap:8px"><img src="${escHtml(i.logo)}" alt="${escHtml(i.sym)}" style="width:32px;height:32px;border-radius:50%;border:1px solid rgba(255,255,255,0.1)" onerror="this.style.display='none'"/><span style="font-size:15px;font-weight:700;color:${escHtml(i.color)};font-family:'JetBrains Mono',monospace">${escHtml(i.sym)}</span>${i.since ? `<span style="font-size:11px;color:#eab308;font-family:'JetBrains Mono',monospace">${escHtml(i.since)}</span>` : ''}</div><div style="font-size:20px;font-weight:800;color:${up ? '#22c55e' : '#ef4444'};font-family:'JetBrains Mono',monospace;margin-top:4px">${up ? '+' : ''}${i.pct.toFixed(2)}%</div><div style="font-size:12px;color:rgba(255,255,255,0.7);font-family:'JetBrains Mono',monospace">${escHtml(i.ps)}</div></div>`;
   }).join('');
 }
 
@@ -2771,17 +2774,17 @@ function renderShareCardsNG() {
     const arrow = up ? '\u25B2' : '\u25BC';
     const rank = rankLabels[i];
     const isGray = (item.sym === 'PTGC' || item.sym === 'UFO');
-    const borderGlow = isGray ? `border-color:${item.color}40;box-shadow:0 0 24px ${item.color}15` : '';
-    return `<div class="ng-card" style="--cc:${item.color};width:${sz.card}px;padding:${sz.cpad};${borderGlow}">
+    const borderGlow = isGray ? `border-color:${escHtml(item.color)}40;box-shadow:0 0 24px ${escHtml(item.color)}15` : '';
+    return `<div class="ng-card" style="--cc:${escHtml(item.color)};width:${sz.card}px;padding:${sz.cpad};${borderGlow}">
       <div style="position:absolute;top:6px;right:8px;font-size:${sz.rank}px;color:rgba(255,255,255,0.25);font-family:'Orbitron',sans-serif">${rank}</div>
-      <img src="${item.logo}" alt="${item.sym}" style="width:${sz.logo}px;height:${sz.logo}px;border-radius:50%;border:2px solid ${item.color}30;margin:0 auto ${sz.logoMb}px;display:block" onerror="this.style.display='none'"/>
-      <div style="font-size:${sz.sym}px;font-weight:800;color:${item.color};font-family:'JetBrains Mono',monospace;letter-spacing:1px">${item.sym}</div>${item.since ? `<div style="font-size:${Math.max(9, sz.price)}px;color:#eab308;font-family:'JetBrains Mono',monospace;letter-spacing:0.5px;margin-top:2px">${item.since}</div>` : ''}
+      <img src="${escHtml(item.logo)}" alt="${escHtml(item.sym)}" style="width:${sz.logo}px;height:${sz.logo}px;border-radius:50%;border:2px solid ${escHtml(item.color)}30;margin:0 auto ${sz.logoMb}px;display:block" onerror="this.style.display='none'"/>
+      <div style="font-size:${sz.sym}px;font-weight:800;color:${escHtml(item.color)};font-family:'JetBrains Mono',monospace;letter-spacing:1px">${escHtml(item.sym)}</div>${item.since ? `<div style="font-size:${Math.max(9, sz.price)}px;color:#eab308;font-family:'JetBrains Mono',monospace;letter-spacing:0.5px;margin-top:2px">${escHtml(item.since)}</div>` : ''}
       <div style="display:flex;flex-direction:column;align-items:center;margin:${sz.pctM}px 0;line-height:1;gap:2px">
         <div style="font-size:${Math.round(sz.pct*0.55)}px;font-weight:900;color:${pctColor};font-family:'JetBrains Mono',monospace;line-height:1">${arrow}</div>
         <div style="font-size:${sz.pct}px;font-weight:900;color:${pctColor};font-family:'JetBrains Mono',monospace;line-height:1">${Math.abs(item.pct).toFixed(2)}%</div>
       </div>
       <div style="display:flex;justify-content:center;align-items:center;gap:4px;font-family:'JetBrains Mono',monospace;font-size:${sz.price}px;color:rgba(255,255,255,0.45)">
-        <span>${item.startP}</span><span style="color:rgba(255,255,255,0.2)">\u2192</span><span style="color:rgba(255,255,255,0.7)">${item.endP}</span>
+        <span>${escHtml(item.startP)}</span><span style="color:rgba(255,255,255,0.2)">\u2192</span><span style="color:rgba(255,255,255,0.7)">${escHtml(item.endP)}</span>
       </div>
     </div>`;
   }).join('');
@@ -2806,14 +2809,14 @@ function renderShareCardsNG() {
         : `position:absolute;right:50%;width:${barWidth}%;top:50%;transform:translateY(-50%);text-align:left;padding-left:5px;color:#fff;font-size:${sz.bPct}px;font-weight:800;text-shadow:0 1px 3px rgba(0,0,0,0.8)`;
     }
     return `<div class="ng-bar-row" style="margin-bottom:${sz.bGap}px">
-      <div class="ng-bar-label" style="color:${item.color};font-size:${sz.bLbl}px;width:${sz.bLblW}px">${item.sym}${item.since ? '*' : ''}</div>
+      <div class="ng-bar-label" style="color:${escHtml(item.color)};font-size:${sz.bLbl}px;width:${sz.bLblW}px">${escHtml(item.sym)}${item.since ? '*' : ''}</div>
       <div class="ng-bar-track" style="height:${sz.barH}px">
         <div class="ng-bar-center"></div>
-        <div class="ng-bar-fill ${cls}" style="width:${barWidth}%;background:${item.color};opacity:${up?'0.65':'0.45'}"></div>
+        <div class="ng-bar-fill ${cls}" style="width:${barWidth}%;background:${escHtml(item.color)};opacity:${up?'0.65':'0.45'}"></div>
         <span class="ng-bar-pct" style="${labelStyle}">${pctTxt}</span>
       </div>
     </div>`;
-  }).join('') + (items.some(i => i.since) ? `<div style="margin-top:6px;font-size:${sz.bPct}px;color:#eab308;font-family:'JetBrains Mono',monospace;text-align:center">* ${items.filter(i => i.since).map(i => i.sym + ' ' + i.since).join(' · ')} — its % is from its first day, not the range start</div>` : '');   // e28
+  }).join('') + (items.some(i => i.since) ? `<div style="margin-top:6px;font-size:${sz.bPct}px;color:#eab308;font-family:'JetBrains Mono',monospace;text-align:center">* ${items.filter(i => i.since).map(i => escHtml(i.sym) + ' ' + escHtml(i.since)).join(' · ')} — its % is from its first day, not the range start</div>` : '');   // e28
 }
 
 /* Share cards (Scorecard mode) */
@@ -2836,17 +2839,17 @@ function renderShareCardsSC() {
     const arrow = up ? '\u25B2' : '\u25BC';
     const rank = rankLabels[i];
     const isGray = (item.sym === 'PTGC' || item.sym === 'UFO');
-    const borderGlow = isGray ? `border-color:${item.color}40;box-shadow:0 0 24px ${item.color}15` : '';
-    return `<div class="ng-card" style="--cc:${item.color};width:${sz.card}px;padding:${sz.cpad};${borderGlow}">
+    const borderGlow = isGray ? `border-color:${escHtml(item.color)}40;box-shadow:0 0 24px ${escHtml(item.color)}15` : '';
+    return `<div class="ng-card" style="--cc:${escHtml(item.color)};width:${sz.card}px;padding:${sz.cpad};${borderGlow}">
       <div style="position:absolute;top:6px;right:8px;font-size:${sz.rank}px;color:rgba(255,255,255,0.25);font-family:'Orbitron',sans-serif">${rank}</div>
-      <img src="${item.logo}" alt="${item.sym}" style="width:${sz.logo}px;height:${sz.logo}px;border-radius:50%;border:2px solid ${item.color}30;margin:0 auto ${sz.logoMb}px;display:block" onerror="this.style.display='none'"/>
-      <div style="font-size:${sz.sym}px;font-weight:800;color:${item.color};font-family:'JetBrains Mono',monospace;letter-spacing:1px">${item.sym}</div>${item.since ? `<div style="font-size:${Math.max(9, sz.price)}px;color:#eab308;font-family:'JetBrains Mono',monospace;letter-spacing:0.5px;margin-top:2px">${item.since}</div>` : ''}
+      <img src="${escHtml(item.logo)}" alt="${escHtml(item.sym)}" style="width:${sz.logo}px;height:${sz.logo}px;border-radius:50%;border:2px solid ${escHtml(item.color)}30;margin:0 auto ${sz.logoMb}px;display:block" onerror="this.style.display='none'"/>
+      <div style="font-size:${sz.sym}px;font-weight:800;color:${escHtml(item.color)};font-family:'JetBrains Mono',monospace;letter-spacing:1px">${escHtml(item.sym)}</div>${item.since ? `<div style="font-size:${Math.max(9, sz.price)}px;color:#eab308;font-family:'JetBrains Mono',monospace;letter-spacing:0.5px;margin-top:2px">${escHtml(item.since)}</div>` : ''}
       <div style="display:flex;flex-direction:column;align-items:center;margin:${sz.pctM}px 0;line-height:1;gap:2px">
         <div style="font-size:${Math.round(sz.pct*0.55)}px;font-weight:900;color:${pctColor};font-family:'JetBrains Mono',monospace;line-height:1">${arrow}</div>
         <div style="font-size:${sz.pct}px;font-weight:900;color:${pctColor};font-family:'JetBrains Mono',monospace;line-height:1">${Math.abs(item.pct).toFixed(2)}%</div>
       </div>
       <div style="display:flex;justify-content:center;align-items:center;gap:4px;font-family:'JetBrains Mono',monospace;font-size:${sz.price}px;color:rgba(255,255,255,0.45)">
-        <span>${item.startP}</span><span style="color:rgba(255,255,255,0.2)">\u2192</span><span style="color:rgba(255,255,255,0.7)">${item.endP}</span>
+        <span>${escHtml(item.startP)}</span><span style="color:rgba(255,255,255,0.2)">\u2192</span><span style="color:rgba(255,255,255,0.7)">${escHtml(item.endP)}</span>
       </div>
     </div>`;
   }).join('');

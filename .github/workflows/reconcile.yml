@@ -1,0 +1,44 @@
+name: Reconcile report
+
+# AUD-57. Report-only. Compares published supply, burns and LP token balances with on-chain reads,
+# and runs the calculator math unit tests. A drift, a failed read, or a flaky RPC does not fail
+# this workflow and does not block the Pages deploy.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+
+      - name: Calculator math unit tests
+        continue-on-error: true
+        run: node tools/calculator-math.test.js
+
+      - name: Reconcile published numbers
+        continue-on-error: true
+        env:
+          RECONCILE_OUT: ${{ runner.temp }}/reconcile-report.json
+        run: |
+          node tools/reconcile.mjs || true
+          if [ -f "$RECONCILE_OUT" ]; then
+            echo '### Reconcile report' >> "$GITHUB_STEP_SUMMARY"
+            echo '~~~json' >> "$GITHUB_STEP_SUMMARY"
+            cat "$RECONCILE_OUT" >> "$GITHUB_STEP_SUMMARY"
+            echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          fi

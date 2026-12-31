@@ -1,3 +1,5 @@
+/* AUD-25: explorer links accept only 0x + 64 hex characters. */
+    const txScanUrl=h=>{const s=String(h??'');return /^0x[0-9a-fA-F]{64}$/.test(s)?'https://scan.pulsechain.com/tx/'+encodeURIComponent(s):undefined;};
     /* ===== Portfolio v2 — RECENT TRANSACTIONS (round 9, rewritten through round 27) =====
        PulseScan's token-transfer list per counted wallet and token (PTGC, UFO) — /api/v2/addresses/{w}/token-transfers, CORS
        open, 50 per page, paged back up to a year (round 18), cached per wallet+token in localStorage (round 24). Transfers of
@@ -162,7 +164,7 @@
         <div className="px">{px!=null?<>{fmtPriceNode(px)}<small>per {r.tok}</small></>:<span className="na">{'\u2014'}</span>}</div>
         <div className="tm">{pftTm(r.t)}</div>
         <div className="v">{fmtDollar(r.usd)}<small>{PFT_VAL[r.type]||'value'}</small></div>
-        <a className="lk" href={`https://scan.pulsechain.com/tx/${r.h}`} target="_blank" rel="noopener noreferrer" title="Open on PulseScan" aria-label="Open this transaction on PulseScan">{'↗'}</a>
+        <a className="lk" href={txScanUrl(r.h)} target="_blank" rel="noopener noreferrer" title="Open on PulseScan" aria-label="Open this transaction on PulseScan">{'↗'}</a>
       </div>);};
     const PfTxColh=()=><div className="pf2-colh" aria-hidden="true"><span></span><span>ACTION</span><span>WALLET</span><span>PRICE</span><span>TIME</span><span className="r">VALUE</span><span></span></div>;
     /* the "copied ✓" flash shared by the feed and the day window: returns [copiedId, copy(r)] */

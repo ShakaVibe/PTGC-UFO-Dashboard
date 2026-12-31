@@ -2197,6 +2197,9 @@
      * `network`, `from`, `to` (native PLS = ADDR.NATIVE_PLS sentinel), the colour params, and
      * `partnerAddress` (50% of the 0.10% router fee to that wallet; only sent when
      * ADDR.SWITCH_PARTNER is a valid address). `side`: 'buy' = PLS → token, 'sell' = token → PLS. */
+    /* AUD-25: explorer links accept only 0x + 64 hex characters. */
+    const txScanUrl=h=>{const s=String(h??'');return /^0x[0-9a-fA-F]{64}$/.test(s)?'https://scan.pulsechain.com/tx/'+encodeURIComponent(s):undefined;};
+    const escHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const SWITCH_ORIGIN='https://switch.win';
     const switchPair=(token,side)=>{const t=TOKENS[token].address;return side==='sell'?{from:t,to:ADDR.NATIVE_PLS}:{from:ADDR.NATIVE_PLS,to:t};};
     const switchDappUrl=(token,side='buy')=>{const p=switchPair(token,side);return `${SWITCH_ORIGIN}/dapp?network=pulsechain&from=${p.from}&to=${p.to}`;};
@@ -5878,7 +5881,7 @@
           <DeckPairLogo src={r.logo} initial={r.initial} title={r.pool}/>
           <div className="min-w-0 font-semibold whitespace-nowrap overflow-hidden text-ellipsis">
             <span className="tabular-nums">{fmtUSD2(r.usd)} {r.side==='BUY'?'bought':r.side==='SELL'?'sold':'transferred'}</span>
-            <a href={`https://scan.pulsechain.com/tx/${r.tx}`} target="_blank" rel="noopener noreferrer" className="block text-[11px] text-white/55 font-normal font-mono hover:text-white/80 overflow-hidden text-ellipsis">{r.pool} · {fmtAbbr(r.tokens)} {token} · {r.tx.slice(0,8)}…{r.tx.slice(-4)}</a>
+            <a href={txScanUrl(r.tx)} target="_blank" rel="noopener noreferrer" className="block text-[11px] text-white/55 font-normal font-mono hover:text-white/80 overflow-hidden text-ellipsis">{r.pool} · {fmtAbbr(r.tokens)} {token} · {r.tx.slice(0,8)}…{r.tx.slice(-4)}</a>
           </div>
         </div>
         {/* 2026-09-26 skin: the lifted amount is green (Shaka), the split stays in the token colour */}
@@ -7797,7 +7800,7 @@
                   <div className="text-white/50 text-xs uppercase tracking-[0.2em]">{'Loading Switch\u2026'}</div>{/* Audit VI item 3: JSX text does not process \u escapes — this printed LOADING SWITCH\U2026 */}
                 </div>
               )}
-              <iframe key={url} src={url} title={`Switch widget \u2014 ${tok}`} allow="clipboard-write" referrerPolicy="strict-origin" onLoad={()=>setReady(true)} className="w-full h-full" style={{border:0,opacity:ready?1:0,transition:'opacity .35s ease'}}></iframe>
+              <iframe key={url} src={url} title={`Switch widget \u2014 ${tok}`} allow="clipboard-read; clipboard-write" referrerPolicy="strict-origin" onLoad={()=>setReady(true)} className="w-full h-full" style={{border:0,opacity:ready?1:0,transition:'opacity .35s ease'}}></iframe>
             </div>
             {/* Footer. The /dapp deep link carries NO partnerAddress (no fee share), so it is a
                 muted last resort for a wallet that will not inject into a frame — not an equal
@@ -8053,7 +8056,7 @@
           onClick:share?undefined:(e,els)=>{
             if(touch)return;
             const el=els.find(x=>x.datasetIndex===2);if(!el)return;
-            const d=view.dots[el.index];if(d&&d.buy)window.open('https://scan.pulsechain.com/tx/'+d.buy.hash,'_blank','noopener');
+            const d=view.dots[el.index];if(d&&d.buy){const u=txScanUrl(d.buy.hash);if(u)window.open(u,'_blank','noopener');}
           },
           layout:{padding:{top:pin?(phone?30:34):(phone?18:24),right:phone?4:12,left:phone?2:0,bottom:0}},
           plugins:{
@@ -8071,17 +8074,17 @@
                 if(!dp){el.style.opacity='0';el.style.pointerEvents='none';return;}
                 const b=view.dots[dp.dataIndex].buy;
                 el.innerHTML=
-                  `<div class="flex items-center gap-2.5"><img src="${logo}" alt="" class="w-8 h-8 shrink-0"><div class="min-w-0"><div class="text-[#F0C94A] text-[10px] uppercase tracking-[0.18em] font-semibold">DAO buy${b.fresh?' <span class="text-emerald-300">· new</span>':''}</div><div class="text-white/60 text-[11px] tabular-nums truncate">${fmtDateTime(b.ts)}</div></div></div>`+
+                  `<div class="flex items-center gap-2.5"><img src="${escHtml(logo)}" alt="" class="w-8 h-8 shrink-0"><div class="min-w-0"><div class="text-[#F0C94A] text-[10px] uppercase tracking-[0.18em] font-semibold">DAO buy${b.fresh?' <span class="text-emerald-300">· new</span>':''}</div><div class="text-white/60 text-[11px] tabular-nums truncate">${escHtml(fmtDateTime(b.ts))}</div></div></div>`+
                   `<div class="mt-2.5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[13px] leading-tight">`+
-                  `<span class="text-white/45">Bought</span><span class="text-right text-white font-semibold tabular-nums">${fmtAbbr(b.ptgc)} PTGC</span>`+
-                  `<span class="text-white/45">Spent</span><span class="text-right text-white font-semibold tabular-nums">${daoPaidTxt(b)} <span class="text-white/45 font-normal">(${fmtDollar(b.usd,0)})</span></span>`+
+                  `<span class="text-white/45">Bought</span><span class="text-right text-white font-semibold tabular-nums">${escHtml(fmtAbbr(b.ptgc))} PTGC</span>`+
+                  `<span class="text-white/45">Spent</span><span class="text-right text-white font-semibold tabular-nums">${escHtml(daoPaidTxt(b))} <span class="text-white/45 font-normal">(${escHtml(fmtDollar(b.usd,0))})</span></span>`+
                   `<span class="text-white/45">Price paid</span><span class="text-right text-[#F0C94A] font-semibold tabular-nums">${daoPriceHtml(view.paidOf(b),unit)}</span>`+
                   `<span class="text-white/45">Market then</span><span class="text-right text-white/80 tabular-nums">${daoPriceHtml(view.marketOf(b),unit)}</span>`+
-                  (b.wallet?`<span class="text-white/45">Wallet</span><span class="text-right text-white/60 tabular-nums font-mono text-[11px]">${b.wallet.slice(0,6)}…${b.wallet.slice(-4)}</span>`:'')+
+                  (b.wallet?`<span class="text-white/45">Wallet</span><span class="text-right text-white/60 tabular-nums font-mono text-[11px]">${escHtml(b.wallet.slice(0,6))}…${escHtml(b.wallet.slice(-4))}</span>`:'')+
                   `</div>`+
                   (b.fresh?`<div class="mt-2 text-[10px] text-emerald-300/80">Found on chain since the hourly snapshot — priced at today’s rate until the file catches up.</div>`:'')+
-                  (touch
-                    ?`<a href="https://scan.pulsechain.com/tx/${b.hash}" target="_blank" rel="noopener noreferrer" class="mt-2.5 pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-[#F0C94A]/85"><span>Open on PulseScan</span><span>↗</span></a>`
+                  (touch&&txScanUrl(b.hash)
+                    ?`<a href="${txScanUrl(b.hash)}" target="_blank" rel="noopener noreferrer" class="mt-2.5 pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-[#F0C94A]/85"><span>Open on PulseScan</span><span>↗</span></a>`
                     :`<div class="mt-2.5 pt-2 border-t border-white/10 text-[10px] text-white/40">Click the dot to open on PulseScan ↗</div>`);
                 el.style.pointerEvents=touch?'auto':'none';
                 const cw=box.clientWidth,chh=box.clientHeight,w=el.offsetWidth,h=el.offsetHeight;
@@ -8171,7 +8174,7 @@
           </div>
           <div className="relative mt-2 flex items-center justify-between gap-2 text-xs sm:text-sm text-white/55">
             <span className="tabular-nums truncate">{fmtDateTime(buy.ts)}</span>
-            {!compact&&<a href={`https://scan.pulsechain.com/tx/${buy.hash}`} target="_blank" rel="noopener noreferrer" className="tap-h shrink-0 font-semibold text-[#F5DE83] hover:text-white hover:underline">View tx {'↗'}</a>}
+            {!compact&&<a href={txScanUrl(buy.hash)} target="_blank" rel="noopener noreferrer" className="tap-h shrink-0 font-semibold text-[#F5DE83] hover:text-white hover:underline">View tx {'↗'}</a>}
           </div>
         </div>
       );
@@ -8215,8 +8218,8 @@
                   const tt=c.tooltip;const dp=tt&&tt.opacity!==0&&tt.dataPoints&&tt.dataPoints[0];
                   if(!dp){el.style.opacity='0';return;}
                   const bk=cad.points[dp.dataIndex].bk;
-                  el.innerHTML=`<div class="text-white font-bold text-[13px]">${fmtRange(bk)}</div>`+(bk.n
-                    ?`<div class="mt-1 text-[13px] text-white/80 tabular-nums">${bk.n} buy${bk.n===1?'':'s'} · <span class="text-[#F5DE83] font-semibold">${fmtAbbr(bk.ptgc)} PTGC</span></div><div class="text-[12px] text-white/55 tabular-nums">${fmtAbbr(bk.pls)} PLS (${fmtDollar(bk.usd,0)})</div>`
+                  el.innerHTML=`<div class="text-white font-bold text-[13px]">${escHtml(fmtRange(bk))}</div>`+(bk.n
+                    ?`<div class="mt-1 text-[13px] text-white/80 tabular-nums">${bk.n} buy${bk.n===1?'':'s'} · <span class="text-[#F5DE83] font-semibold">${escHtml(fmtAbbr(bk.ptgc))} PTGC</span></div><div class="text-[12px] text-white/55 tabular-nums">${escHtml(fmtAbbr(bk.pls))} PLS (${escHtml(fmtDollar(bk.usd,0))})</div>`
                     :`<div class="mt-1 text-[12px] text-white/50">no buys</div>`);
                   const bw=box.clientWidth,w=el.offsetWidth,h=el.offsetHeight;
                   const el0=c.chart.getDatasetMeta(0).data[dp.dataIndex];const barTop=el0?el0.y:tt.caretY;
@@ -8451,7 +8454,7 @@
                         {rows.map(b=>(
                           <li key={b.hash} className="border-t border-white/[0.05] px-4 py-3">
                             <div className="flex items-baseline justify-between gap-3">
-                              <a href={`https://scan.pulsechain.com/tx/${b.hash}`} target="_blank" rel="noopener noreferrer" className="tap-h inline-flex items-center gap-1 text-white/80 whitespace-nowrap">{fmtLedgerDatePhone(b.ts)} <span className="text-white/45">{'\u00b7'} {fmtLedgerTime(b.ts)}</span><span aria-hidden="true" className="text-white/35 text-xs">{'\u2197'}</span>{b.fresh&&<span className="ml-1 rounded-full bg-emerald-400/20 text-emerald-300 px-1.5 py-0.5 text-[10px] font-bold tracking-[0.12em]">NEW</span>}</a>
+                              <a href={txScanUrl(b.hash)} target="_blank" rel="noopener noreferrer" className="tap-h inline-flex items-center gap-1 text-white/80 whitespace-nowrap">{fmtLedgerDatePhone(b.ts)} <span className="text-white/45">{'\u00b7'} {fmtLedgerTime(b.ts)}</span><span aria-hidden="true" className="text-white/35 text-xs">{'\u2197'}</span>{b.fresh&&<span className="ml-1 rounded-full bg-emerald-400/20 text-emerald-300 px-1.5 py-0.5 text-[10px] font-bold tracking-[0.12em]">NEW</span>}</a>
                               <span className="text-[#D4AF37] font-semibold whitespace-nowrap">{fmt(b.ptgc)} <span className="text-white/45 text-xs font-normal">PTGC</span></span>
                             </div>
                             <div className="mt-1 text-white/60 text-sm whitespace-nowrap">{daoPaidTxt(b)} <span className="text-white/45">({fmtDollar(b.usd,0)})</span>{athPrice>0&&<span className="text-white/45"> {'\u00b7'} at ATH {fmtDollar(b.ptgc*athPrice,0)}</span>}</div>
@@ -8478,7 +8481,7 @@
                             {rows.map(b=>(
                               <tr key={b.hash} className="border-t border-white/[0.05] hover:bg-white/[0.03] transition-colors">
                                 <td className="px-5 lg:px-6 py-3 whitespace-nowrap">
-                                  <a href={`https://scan.pulsechain.com/tx/${b.hash}`} target="_blank" rel="noopener noreferrer" className="tap-h inline-flex items-center gap-1.5 text-white/85 hover:text-[#F5DE83] hover:underline">
+                                  <a href={txScanUrl(b.hash)} target="_blank" rel="noopener noreferrer" className="tap-h inline-flex items-center gap-1.5 text-white/85 hover:text-[#F5DE83] hover:underline">
                                     <span>{fmtDateShort(b.ts)} <span className="text-white/45">{'\u00b7'} {fmtLedgerTime(b.ts)}</span></span>
                                     <span aria-hidden="true" className="text-white/35 text-base">{'\u2197'}</span>
                                   </a>
@@ -12450,7 +12453,7 @@
           <tr className="border-t border-white/[0.06] hover:bg-white/[0.03]">
             <td className="py-3 pl-3 pr-2 tabular-nums text-base font-semibold" style={{color:hex}}>{i+1}</td>
             <td className="py-3 px-2 w-[1%]"><div className="flex items-center gap-2 whitespace-nowrap"><NhWallet a={e.a}/>{e.r?<NhReturning/>:null}</div></td>
-            <td className="py-3 px-2 whitespace-nowrap text-center"><a href={`https://scan.pulsechain.com/tx/${e.tx}`} target="_blank" rel="noopener noreferrer" className="text-white/90 hover:text-white hover:underline text-[16px] sm:text-[17px]">{nhWhen(e.t)}</a></td>
+            <td className="py-3 px-2 whitespace-nowrap text-center"><a href={txScanUrl(e.tx)} target="_blank" rel="noopener noreferrer" className="text-white/90 hover:text-white hover:underline text-[16px] sm:text-[17px]">{nhWhen(e.t)}</a></td>
             <td className="py-3 px-2 text-center">{left?<span className="text-[12px] font-semibold uppercase tracking-[0.12em] text-red-300/80">left {nhAgo(e.left.t)}</span>:<NhAmount v={e.bal} token={token} price={px} center/>}</td>
             <td className="py-3 px-2 text-center">{left?<span className="text-white/25">—</span>:<NhUsd v={e.bal} price={px}/>}</td>
             <td className="py-3 pl-2 pr-3 text-center">{left?<span className="text-white/25">—</span>:<div className="inline-flex justify-center"><NhLadder bal={e.bal} token={token} size={46} max={3}/></div>}</td>
@@ -12465,7 +12468,7 @@
               {left?<span className="text-white/25">—</span>:<div className="shrink-0 max-w-[52%] flex justify-end"><NhLadder bal={e.bal} token={token} size={40} max={3}/></div>}
             </div>
             <div className="flex items-end justify-between gap-2 mt-2">
-              <a href={`https://scan.pulsechain.com/tx/${e.tx}`} target="_blank" rel="noopener noreferrer" className="text-[13px] text-white/80 hover:text-white">{nhWhen(e.t)} <span className="text-white/45">· {nhAgo(e.t)}</span></a>
+              <a href={txScanUrl(e.tx)} target="_blank" rel="noopener noreferrer" className="text-[13px] text-white/80 hover:text-white">{nhWhen(e.t)} <span className="text-white/45">· {nhAgo(e.t)}</span></a>
               {left?<span className="text-[12px] font-semibold uppercase tracking-[0.12em] text-red-300/80">left {nhAgo(e.left.t)}</span>:<NhAmount v={e.bal} token={token} price={px} usd/>}
             </div>
           </div>);
@@ -12730,7 +12733,7 @@
                             <tr key={e.a+e.b} className="border-t border-white/[0.06]">
                               <td className="py-3 pl-3 pr-2 tabular-nums text-sm font-semibold" style={{color:hex}}>{i+1}</td>
                               <td className="py-3 px-2"><NhWallet a={e.a}/></td>
-                              <td className={`py-3 px-2 whitespace-nowrap ${phone?'':'text-center'}`}><a href={`https://scan.pulsechain.com/tx/${e.tx}`} target="_blank" rel="noopener noreferrer" className="text-white/90 hover:text-white hover:underline text-[16px] sm:text-[17px]">{phone?nhAgo(e.t):nhWhen(e.t)}</a></td>
+                              <td className={`py-3 px-2 whitespace-nowrap ${phone?'':'text-center'}`}><a href={txScanUrl(e.tx)} target="_blank" rel="noopener noreferrer" className="text-white/90 hover:text-white hover:underline text-[16px] sm:text-[17px]">{phone?nhAgo(e.t):nhWhen(e.t)}</a></td>
                               <td className={`py-3 px-2 ${phone?'text-right':'text-center'}`}><NhAmount v={e.had} token={token} price={px} usd={phone} center={!phone}/></td>
                               {!phone&&<td className="py-3 px-2 text-center"><NhUsd v={e.had} price={px}/></td>}
                               {!phone&&<td className="py-3 pl-2 pr-3 text-center"><div className="inline-flex justify-center"><NhLadder bal={e.had} token={token} size={40} max={3}/></div></td>}
@@ -12753,7 +12756,7 @@
                               <tr key={e.a} className="border-t border-white/[0.06] text-white/70">
                                 <td className="py-2.5 pl-3 pr-2 tabular-nums text-sm">{i+1}</td>
                                 <td className="py-2.5 px-2"><NhWallet a={e.a}/></td>
-                                <td className={`py-2.5 px-2 whitespace-nowrap ${phone?'':'text-center'}`}><a href={`https://scan.pulsechain.com/tx/${e.tx}`} target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline">{phone?nhAgo(e.t):nhWhen(e.t)}</a></td>
+                                <td className={`py-2.5 px-2 whitespace-nowrap ${phone?'':'text-center'}`}><a href={txScanUrl(e.tx)} target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline">{phone?nhAgo(e.t):nhWhen(e.t)}</a></td>
                                 <td className={`py-2.5 px-2 tabular-nums ${phone?'text-right':'text-center'}`}>{fmt(e.times)}{'\u00d7'}</td>
                                 <td className={`py-2.5 pl-2 pr-3 ${phone?'text-right':'text-center'}`}><NhAmount v={e.had} token={token} price={px} usd center={!phone}/></td>
                               </tr>))}</tbody>
@@ -18470,7 +18473,7 @@
                                 <td className="py-2 px-2 text-white/70 whitespace-nowrap">{formatDateTime(r.date)}</td>
                                 <td className="py-2 px-2 text-right text-[#D4AF37] whitespace-nowrap">{fmtAbbr(r.amount)} PTGC</td>
                                 <td className="py-2 px-2 text-center text-white/50">{r.txCount||'—'}</td>
-                                <td className="py-2 px-2 text-right">{r.txHash?<span className="inline-flex items-center gap-1"><a href={`https://scan.pulsechain.com/tx/${r.txHash}`} target="_blank" rel="noopener noreferrer" className="text-purple-400 hover:text-purple-300 text-xs">{truncateWallet(r.txHash)}</a><CopyBtn text={r.txHash} className="text-purple-400 hover:text-purple-300"/></span>:'—'}</td>
+                                <td className="py-2 px-2 text-right">{r.txHash?<span className="inline-flex items-center gap-1"><a href={txScanUrl(r.txHash)} target="_blank" rel="noopener noreferrer" className="text-purple-400 hover:text-purple-300 text-xs">{truncateWallet(r.txHash)}</a><CopyBtn text={r.txHash} className="text-purple-400 hover:text-purple-300"/></span>:'—'}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -18573,7 +18576,7 @@
                                     </div>
                                     <div className="flex items-center gap-4">
                                       <span className="text-[#D4AF37] font-bold">{fmtAbbr(receipt.amount)} PTGC</span>
-                                      {receipt.txHash&&<span className="inline-flex items-center gap-1"><a href={`https://scan.pulsechain.com/tx/${receipt.txHash}`} target="_blank" rel="noopener noreferrer" className="text-purple-400 hover:text-purple-300 font-mono text-xs">{truncateWallet(receipt.txHash)}</a><CopyBtn text={receipt.txHash} className="text-purple-400 hover:text-purple-300"/></span>}
+                                      {receipt.txHash&&<span className="inline-flex items-center gap-1"><a href={txScanUrl(receipt.txHash)} target="_blank" rel="noopener noreferrer" className="text-purple-400 hover:text-purple-300 font-mono text-xs">{truncateWallet(receipt.txHash)}</a><CopyBtn text={receipt.txHash} className="text-purple-400 hover:text-purple-300"/></span>}
                                     </div>
                                   </div>
                                 </div>
@@ -18665,7 +18668,7 @@
                       <button type="button" className="n" onClick={()=>setSelectedReferrer(tx.username)} title={tx.username}>{tx.username}<small>referred a buy</small></button>
                       <span className="amt">{fmtAbbr(tx.ptgcAmount)} <small>PTGC</small></span>
                       <span className="usd">{fmtDollar(tx.usdAmount||0)}</span>
-                      <span className="tx">{tx.txHash?<><a href={`https://scan.pulsechain.com/tx/${tx.txHash}`} target="_blank" rel="noopener noreferrer">{truncateWallet(tx.txHash)}</a><CopyBtn text={tx.txHash} className="text-purple-500/40 hover:text-purple-300"/></>:null}</span>
+                      <span className="tx">{tx.txHash?<><a href={txScanUrl(tx.txHash)} target="_blank" rel="noopener noreferrer">{truncateWallet(tx.txHash)}</a><CopyBtn text={tx.txHash} className="text-purple-500/40 hover:text-purple-300"/></>:null}</span>
                     </div>
                   ))}
                 </div>
@@ -18797,7 +18800,7 @@
                                     <span className="text-white/70 shrink-0">{fmtDollar(tx.usdAmount||0)}</span>
                                   </div>
                                   <div className="mt-1 flex items-center justify-between gap-2">
-                                    {tx.txHash?<span className="inline-flex items-center gap-1 min-w-0"><a href={`https://scan.pulsechain.com/tx/${tx.txHash}`} target="_blank" rel="noopener noreferrer" className="text-[#D4AF37]/50 hover:text-[#D4AF37] font-mono truncate">{truncateWallet(tx.txHash)}</a><CopyBtn text={tx.txHash} className="text-[#D4AF37]/50 hover:text-[#D4AF37]"/></span>:<span className="text-gray-500">—</span>}
+                                    {tx.txHash?<span className="inline-flex items-center gap-1 min-w-0"><a href={txScanUrl(tx.txHash)} target="_blank" rel="noopener noreferrer" className="text-[#D4AF37]/50 hover:text-[#D4AF37] font-mono truncate">{truncateWallet(tx.txHash)}</a><CopyBtn text={tx.txHash} className="text-[#D4AF37]/50 hover:text-[#D4AF37]"/></span>:<span className="text-gray-500">—</span>}
                                     <span className="shrink-0"><span className="text-[#D4AF37]">{fmtAbbr(tx.ptgcAmount)}</span><span className="text-gray-500"> · </span><span className="text-purple-400">{fmtAbbr((tx.ptgcAmount||0)*(rate/100))}</span></span>
                                   </div>
                                 </div>
@@ -18860,7 +18863,7 @@
                                               </div>
                                             </td>
                                             <td className="py-2 px-4" style={{width:'15%'}}>
-                                              {tx.txHash?<span className="inline-flex items-center gap-1"><span className="text-gray-500 text-xs">Tx:</span><a href={`https://scan.pulsechain.com/tx/${tx.txHash}`} target="_blank" rel="noopener noreferrer" className="text-[#D4AF37]/50 hover:text-[#D4AF37] font-mono text-xs">{truncateWallet(tx.txHash)}</a><CopyBtn text={tx.txHash} className="text-[#D4AF37]/50 hover:text-[#D4AF37]"/></span>:<span className="text-gray-500">—</span>}
+                                              {tx.txHash?<span className="inline-flex items-center gap-1"><span className="text-gray-500 text-xs">Tx:</span><a href={txScanUrl(tx.txHash)} target="_blank" rel="noopener noreferrer" className="text-[#D4AF37]/50 hover:text-[#D4AF37] font-mono text-xs">{truncateWallet(tx.txHash)}</a><CopyBtn text={tx.txHash} className="text-[#D4AF37]/50 hover:text-[#D4AF37]"/></span>:<span className="text-gray-500">—</span>}
                                             </td>
                                             <td className="py-2 px-4 text-center" style={{width:'10%'}}><span className="text-gray-500">—</span></td>
                                             <td className="py-2 px-4 text-right" style={{width:'15%'}}><span className="text-[#D4AF37]">{fmtAbbr(tx.ptgcAmount)}</span></td>
