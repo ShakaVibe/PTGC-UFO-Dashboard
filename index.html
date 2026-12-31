@@ -2296,6 +2296,21 @@
       }
     };
     const BURN_ADDRESS=ADDR.BURN;
+    /* AUD-29: clipboard with the existing legacy fallback; show Copied only after success. */
+    const safeCopy=(value,event,onSuccess,onFailure)=>{
+      const el=(event&&event.currentTarget)||onFailure||null;
+      const legacy=()=>{try{const t=document.createElement('textarea');t.value=value;t.setAttribute('readonly','');t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();const ok=document.execCommand('copy');t.remove();return ok;}catch(e){return false;}};
+      let p;
+      try{p=navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(value).then(()=>true,()=>legacy()):Promise.resolve(legacy());}catch(e){p=Promise.resolve(legacy());}
+      return Promise.resolve(p).catch(()=>false).then(ok=>{
+        if(el&&el.setAttribute){
+          if(ok){if(el.dataset.copyFailed!==undefined){const prev=el.dataset.copyFailed;if(prev)el.setAttribute('title',prev);else el.removeAttribute('title');delete el.dataset.copyFailed;}}
+          else{if(el.dataset.copyFailed===undefined)el.dataset.copyFailed=el.getAttribute('title')||'';el.setAttribute('title','Copy failed — select and copy manually');}
+        }
+        if(ok)onSuccess();
+        return ok;
+      });
+    };
     /* ===== MAINT-MIGRATION MASTER SWITCH =====
      * true  = UFO is hidden from the public: card is masked (no price/mcap/vol/ratio/
      *         change/day-count/contract address), card click shows the maintenance
@@ -2376,7 +2391,7 @@
         return j;                       // may legitimately carry {error:{...}}
       }finally{clearTimeout(timeoutId);}
     };
-    const rpcFetch=async(body,timeout=8000)=>{
+    const _rpcFetchSingle=async(body,timeout=8000)=>{
       // Drift back to the primary once the sticky window on a fallback has expired.
       if(_rpcIdx!==0&&Date.now()-_rpcSince>RPC_STICKY_MS){_rpcIdx=0;}
       const n=RPC_ENDPOINTS.length;
@@ -2412,6 +2427,106 @@
          halved the range six times — up to ~7 minutes of retries per scan, three scans deep,
          while nothing was reachable. `transport` means the pool never got an answer at all. */
       return{result:null,transport:true,message:(lastErr&&lastErr.message)||'all endpoints failed'};
+    };
+    /* AUD-21: collect concurrent read-only calls for a few milliseconds and send JSON-RPC batches.
+       Each caller still receives its own response with its original id. Heavy log queries and
+       requests that are already arrays keep their existing path. A failed or unsupported batch
+       falls back to the original individual calls and endpoint failover. */
+    const RPC_BATCH_MAX=20,RPC_BATCH_WAIT_MS=10;
+    const RPC_BATCHABLE=new Set(['eth_call','eth_blockNumber','eth_chainId','eth_getBalance','eth_getCode','eth_getStorageAt','eth_getBlockByNumber','eth_getTransactionByHash','eth_getTransactionReceipt']);
+    let _rpcQueue=[],_rpcQueueTimer=null;
+    const _rpcBatchOff=RPC_ENDPOINTS.map(()=>0);
+    const _rpcLimited=r=>{const e=r&&r.error;return !!e&&(e.code===-32005||/rate limit|too many requests|429/i.test(e.message||''));};
+    const _rpcIndividual=item=>_rpcFetchSingle(item.body,item.timeout).then(item.resolve,item.reject);
+    const _rpcSendBatch=async items=>{
+      if(items.length===1){_rpcIndividual(items[0]);return;}
+      if(_rpcIdx!==0&&Date.now()-_rpcSince>RPC_STICKY_MS){_rpcIdx=0;}
+      const n=RPC_ENDPOINTS.length,now=Date.now();
+      const order=[];for(let i=0;i<n;i++)order.push((_rpcIdx+i)%n);
+      const fresh=order.filter(i=>now-_rpcFailedAt[i]>=RPC_COOLDOWN_MS);
+      const idx=(fresh.length?fresh:order)[0];
+      if(now<_rpcBatchOff[idx]){items.forEach(_rpcIndividual);return;}
+      const timeout=Math.max(...items.map(i=>i.timeout));
+      let answers=null;
+      try{
+        const j=await _rpcOnce(RPC_ENDPOINTS[idx],items.map((it,i)=>({...it.body,jsonrpc:'2.0',id:i})),timeout);
+        if(Array.isArray(j)){
+          answers=new Map();
+          for(const r of j){
+            if(!r||typeof r!=='object'||!Number.isInteger(r.id)||r.id<0||r.id>=items.length||answers.has(r.id)){answers=null;break;}
+            answers.set(r.id,r);
+          }
+        }else{
+          // The endpoint answered, but not with a batch: stop sending it batches for a while.
+          _rpcBatchOff[idx]=Date.now()+120000;
+        }
+      }catch(e){
+        // A short pause avoids paying the failed batch timeout again for every following group.
+        _rpcBatchOff[idx]=Date.now()+30000;
+      }
+      const good=[];
+      items.forEach((it,i)=>{
+        const r=answers&&answers.get(i);
+        if(!r||(!Object.prototype.hasOwnProperty.call(r,'result')&&!r.error)||_rpcLimited(r)){_rpcIndividual(it);return;}
+        const out={...r};
+        if(Object.prototype.hasOwnProperty.call(it.body,'id'))out.id=it.body.id;else delete out.id;
+        good.push([it,out]);
+      });
+      if(good.length){
+        _rpcFailedAt[idx]=0;
+        if(idx!==_rpcIdx){
+          _rpcIdx=idx;_rpcSince=Date.now();
+          console.warn('RPC failover → '+RPC_ENDPOINTS[idx]);
+        }
+      }
+      good.forEach(([it,out])=>it.resolve(out));
+    };
+    const _rpcFlush=()=>{
+      if(_rpcQueueTimer){clearTimeout(_rpcQueueTimer);_rpcQueueTimer=null;}
+      const items=_rpcQueue;_rpcQueue=[];
+      for(let i=0;i<items.length;i+=RPC_BATCH_MAX)_rpcSendBatch(items.slice(i,i+RPC_BATCH_MAX));
+    };
+    /* Existing read-only batch requests also fall back without changing successful responses. */
+    let _rpcExistingOff=0;
+    const _rpcSplit=async(items,send)=>{
+      const out=new Array(items.length);
+      let next=0;
+      const worker=async()=>{while(next<items.length){const i=next++;out[i]=await send(items[i]);}};
+      await Promise.all(Array.from({length:Math.min(4,items.length)},worker));
+      return out;
+    };
+    const _rpcExistingBatch=async(body,timeout)=>{
+      if(!body.length||!body.every(q=>q&&typeof q==='object'&&RPC_BATCHABLE.has(q.method)))return _rpcFetchSingle(body,timeout);
+      const res=Date.now()<_rpcExistingOff?{result:null,transport:true,message:'RPC batches temporarily unavailable'}:await _rpcFetchSingle(body,timeout);
+      let byId=new Map();
+      if(Array.isArray(res)){
+        for(const r of res){
+          if(!r||typeof r!=='object'||byId.has(r.id)){byId=new Map();break;}
+          byId.set(r.id,r);
+        }
+      }
+      const good=q=>{const r=byId.get(q.id);return r&&(Object.prototype.hasOwnProperty.call(r,'result')||r.error)&&!_rpcLimited(r);};
+      if(Array.isArray(res)&&body.every(good)&&res.length===body.length)return res;
+      const missing=body.filter(q=>!good(q));
+      if(missing.length){
+        // Probe once so a complete outage does not wait for every individual timeout.
+        const first=await _rpcFetchSingle(missing[0],timeout);
+        if(first&&first.transport)return Array.isArray(res)?res:first;
+        const rest=await _rpcSplit(missing.slice(1),q=>_rpcFetchSingle(q,timeout));
+        const retried=[first,...rest];
+        missing.forEach((q,i)=>byId.set(q.id,retried[i]));
+      }
+      if(!Array.isArray(res))_rpcExistingOff=Date.now()+30000;
+      return body.map(q=>{const r={...byId.get(q.id)};if(Object.prototype.hasOwnProperty.call(q,'id'))r.id=q.id;else delete r.id;return r;});
+    };
+    const rpcFetch=(body,timeout=8000)=>{
+      if(Array.isArray(body))return _rpcExistingBatch(body,timeout);
+      if(!body||Array.isArray(body)||typeof body!=='object'||!RPC_BATCHABLE.has(body.method))return _rpcFetchSingle(body,timeout);
+      return new Promise((resolve,reject)=>{
+        _rpcQueue.push({body,timeout,resolve,reject});
+        if(_rpcQueue.length>=RPC_BATCH_MAX)_rpcFlush();
+        else if(!_rpcQueueTimer)_rpcQueueTimer=setTimeout(_rpcFlush,RPC_BATCH_WAIT_MS);
+      });
     };
     const MIN_LIQ=1000;
     
@@ -3947,7 +4062,9 @@
     const fullPriceText=p=>{const e=Math.abs(parseInt(Number(p).toExponential(4).split('e')[1]));return'$'+Number(p).toFixed(Math.min(20,e+5)).replace(/0+$/,'');};
     const SubPrice=({f,p,subClass,subStyle})=><><span className="sr-only">{fullPriceText(p)}</span><span aria-hidden="true" className="select-none">{f.pre}<sub className={subClass} style={subStyle}>{f.z}</sub>{f.d}</span></>;
     const Price=({p,c=''})=>{const f=fmtPrice(p);return typeof f==='string'?<span className={c}>{f}</span>:<span className={c}><SubPrice f={f} p={p} subClass="text-[0.6em] opacity-70"/></span>};
-    const getLogo=a=>a?`https://dd.dexscreener.com/ds-data/tokens/pulsechain/${a.toLowerCase()}.png`:null;
+    /* AUD-27: 808 and Burn have no published token icon; use existing fallbacks without a failed request. */
+    const NO_DEX_LOGOS=new Set(['0x50f1ca62e6fb8adf438ca1f50067ab83670094a6','0x64a24a61330db88af5bcdf13e8da4d55ff8d96c0']);
+    const getLogo=a=>a&&!NO_DEX_LOGOS.has(a.toLowerCase())?`https://dd.dexscreener.com/ds-data/tokens/pulsechain/${a.toLowerCase()}.png`:null;
     const CORE_LOGOS={WPLS:getLogo(ADDR.WPLS),PLSX:getLogo(ADDR.PLSX),INC:getLogo(ADDR.INC),HEX:getLogo(ADDR.HEX),EHEX:getLogo(ADDR.EHEX),PRVX:getLogo(ADDR.PRVX)};
     const WETH_ADDRESS=ADDR.WETH.toLowerCase();
     const ETH_LOGO='data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgMTAwIDEwMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48Y2lyY2xlIGN4PSI1MCIgY3k9IjUwIiByPSI1MCIgZmlsbD0iIzYyN0VFQSIvPjxwb2x5Z29uIHBvaW50cz0iNTAsMTIgMjcsNTIgNTAsNDMiIGZpbGw9InJnYmEoMjU1LDI1NSwyNTUsMSkiLz48cG9seWdvbiBwb2ludHM9IjUwLDEyIDczLDUyIDUwLDQzIiBmaWxsPSJyZ2JhKDI1NSwyNTUsMjU1LDAuNikiLz48cG9seWdvbiBwb2ludHM9IjI3LDUyIDUwLDQzIDUwLDYwIiBmaWxsPSJyZ2JhKDI1NSwyNTUsMjU1LDAuNikiLz48cG9seWdvbiBwb2ludHM9IjczLDUyIDUwLDQzIDUwLDYwIiBmaWxsPSJyZ2JhKDI1NSwyNTUsMjU1LDAuMikiLz48cG9seWdvbiBwb2ludHM9IjUwLDYwIDI3LDU2IDUwLDg4IiBmaWxsPSJyZ2JhKDI1NSwyNTUsMjU1LDEpIi8+PHBvbHlnb24gcG9pbnRzPSI1MCw2MCA3Myw1NiA1MCw4OCIgZmlsbD0icmdiYSgyNTUsMjU1LDI1NSwwLjYpIi8+PC9zdmc+';
@@ -6669,7 +6786,7 @@
     const MaintenanceNotice=({open,onClose})=>{
       if(!open)return null;
       return(
-        <Modal className="z-[9999] flex items-center justify-center p-4" style={{background:'rgba(0,0,0,0.78)',backdropFilter:'blur(4px)'}} onClose={onClose} label="Under maintenance">
+        <Modal className="z-[9999] flex items-center justify-center p-4" style={{background:'rgba(0,0,0,0.78)',WebkitBackdropFilter:'blur(4px)',backdropFilter:'blur(4px)'}} onClose={onClose} label="Under maintenance">
           <div onClick={e=>e.stopPropagation()} className="relative max-w-md w-full rounded-2xl border border-yellow-400/30 bg-[#141414] p-6 sm:p-8 text-center" style={{boxShadow:'0 0 40px rgba(234,179,8,0.15)'}}>
             <div className="text-4xl mb-3">🛠️</div>
             <h3 className="font-orbitron text-xl sm:text-2xl font-bold text-yellow-300 mb-2">Under Maintenance</h3>
@@ -6691,7 +6808,7 @@
       const hover=isGold?'token-card-gold':'token-card-green',up=(d?.change||0)>=0;
       const plsRatio=pls>0&&d?.price?(d.price/pls).toFixed(2):'\u2014';
       const[copied,setCopied]=useState(false);
-      const handleCopy=(e)=>{e.stopPropagation();navigator.clipboard.writeText(cfg.address);setCopied(true);setTimeout(()=>setCopied(false),1500)};
+      const handleCopy=(e)=>{e.stopPropagation();safeCopy(cfg.address,e,()=>{setCopied(true);setTimeout(()=>setCopied(false),1500);});};
       const _firstPool=d?.pairs?.reduce((m,p)=>(p.pairCreatedAt&&p.pairCreatedAt<m)?p.pairCreatedAt:m,Infinity);
       const daysOld=(_firstPool&&isFinite(_firstPool))?Math.max(0,Math.floor((Date.now()-_firstPool)/86400000)):null;
       return(
@@ -8301,7 +8418,7 @@
                 {file===undefined&&<div className="absolute inset-0 flex items-center justify-center"><div className="w-8 h-8 rounded-full border-2 border-white/10 animate-spin" style={{borderTopColor:hex}}></div></div>}
                 {view&&<canvas ref={canvasRef} role="img" aria-label={`PTGC price with ${view.buys.length} DAO buys marked`}></canvas>}
                 {/* hover card, filled by the chart's external tooltip callback */}
-                <div ref={tipRef} role="tooltip" className="absolute top-0 left-0 z-10 w-[250px] rounded-xl border border-[#D4AF37]/50 bg-[#0b0b0b]/95 p-3 opacity-0 transition-opacity duration-150 pointer-events-none" style={{boxShadow:'0 0 40px -10px #D4AF37, 0 20px 40px rgba(0,0,0,.6)',backdropFilter:'blur(6px)'}}></div>
+                <div ref={tipRef} role="tooltip" className="absolute top-0 left-0 z-10 w-[250px] rounded-xl border border-[#D4AF37]/50 bg-[#0b0b0b]/95 p-3 opacity-0 transition-opacity duration-150 pointer-events-none" style={{boxShadow:'0 0 40px -10px #D4AF37, 0 20px 40px rgba(0,0,0,.6)',WebkitBackdropFilter:'blur(6px)',backdropFilter:'blur(6px)'}}></div>
               </div>
               {view&&<div className="relative px-1 sm:px-2 pb-1 border-t border-white/[0.05]"><DaoBuysCadence view={view} hex={hex} phone={phone}/></div>}
             </div>
@@ -11686,7 +11803,7 @@
       const grays=Object.keys(TOKENS).find(k=>(TOKENS[k].address||'').toLowerCase()===other);
       return{addr:other,logo:grays?TOKENS[grays].logo:getLogo(other)};
     };
-    const VsPoolLogo=({p})=>p&&p.logo?<img src={p.logo} alt="" className="w-6 h-6 rounded-full object-contain bg-black/40 ring-1 ring-white/10 shrink-0" onError={e=>{e.currentTarget.style.visibility='hidden';}}/>:<span aria-hidden="true" className="w-6 h-6 rounded-full bg-white/[0.06] shrink-0 inline-block"></span>;
+    const VsPoolLogo=({p})=>p&&(p.logo||NO_DEX_LOGOS.has((p.addr||'').toLowerCase()))?<img src={p.logo||undefined} style={p.logo?undefined:{visibility:'hidden'}} alt="" className="w-6 h-6 rounded-full object-contain bg-black/40 ring-1 ring-white/10 shrink-0" onError={e=>{e.currentTarget.style.visibility='hidden';}}/>:<span aria-hidden="true" className="w-6 h-6 rounded-full bg-white/[0.06] shrink-0 inline-block"></span>;
     const vsShort=a=>a.slice(0,6)+'…'+a.slice(-4);
     const VsStat=({label,value,sub,acc})=>(
       <div className="vs-stat" style={{'--acc':acc}}>
@@ -11903,7 +12020,7 @@
                 <div className="rc-rows">
                   {rows.map(r=>(
                     <div key={r.key} className="rc-row" style={{'--c':r.c.c}}>
-                      <img className="rc-logo" src={r.logo||''} alt="" onError={e=>{e.target.style.visibility='hidden';}}/>
+                      <img className="rc-logo" style={NO_DEX_LOGOS.has((r.addr||"").toLowerCase())?{visibility:"hidden"}:undefined} src={r.logo||''} alt="" onError={e=>{e.target.style.visibility='hidden';}}/>
                       <div className="rc-pp"><div className="pr">{r.pair}</div><div className="pn">{r.c.n} pair</div></div>
                       <div className="rc-liq"><div className="k">Liquidity</div><div className="v">{r.liq==null?'—':fmtUSD(r.liq)}</div></div>
                       <div className="rc-sh"><div className="v sm">{(rh>0&&r.liq!=null)?((r.liq/rh*100).toFixed(1)+'%'):'—'}</div><span className="rc-mini" aria-hidden="true"><i style={{width:`${(r.liq||0)/top*100}%`}}></i></span></div>
@@ -17142,7 +17259,7 @@
       const progressPct=fetchTotal>0?Math.round((fetchProgress/fetchTotal)*100):0;
 
       return(
-        <Modal className="z-[200] flex items-center justify-center p-3 sm:p-4 bg-black/80" style={{backdropFilter:'blur(6px)'}} onClose={onClose} label="Referrer details">
+        <Modal className="z-[200] flex items-center justify-center p-3 sm:p-4 bg-black/80" style={{WebkitBackdropFilter:'blur(6px)',backdropFilter:'blur(6px)'}} onClose={onClose} label="Referrer details">
           <div className="bg-[#111] border border-[#D4AF37]/30 rounded-2xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto shadow-2xl" onClick={e=>e.stopPropagation()}>
 
             {/* Header — matches referrer card style */}
@@ -17155,7 +17272,7 @@
                     <div className="flex items-center gap-1.5">
                       <code className="text-gray-500 text-[10px] truncate">{referrerDetails?.wallet?`${referrerDetails.wallet.slice(0,6)}...${referrerDetails.wallet.slice(-4)}`:'—'}</code>
                       {referrerDetails?.wallet&&(
-                        <button aria-label="Copy wallet address" onClick={(e)=>{e.stopPropagation();navigator.clipboard.writeText(referrerDetails.wallet);setHeaderCopied(true);setTimeout(()=>setHeaderCopied(false),1500);}} className="text-gray-500 hover:text-white transition inline-flex items-center" title="Copy wallet">
+                        <button aria-label="Copy wallet address" onClick={(e)=>{e.stopPropagation();safeCopy(referrerDetails.wallet,e,()=>{setHeaderCopied(true);setTimeout(()=>setHeaderCopied(false),1500);});}} className="text-gray-500 hover:text-white transition inline-flex items-center" title="Copy wallet">
                           {headerCopied?<svg className="w-3 h-3 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/></svg>:<svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>}
                         </button>
                       )}
@@ -17237,7 +17354,7 @@
                           <div className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{backgroundColor:COLORS[i%COLORS.length]}}/>
                           <code className="text-gray-300 text-xs font-mono truncate">{w.wallet.slice(0,8)}...{w.wallet.slice(-4)}</code>
                           <button aria-label="Copy wallet address"
-                            onClick={(e)=>{e.stopPropagation();navigator.clipboard.writeText(w.wallet);setCopiedWallet(w.wallet);setTimeout(()=>setCopiedWallet(null),1500);}}
+                            onClick={(e)=>{e.stopPropagation();safeCopy(w.wallet,e,()=>{setCopiedWallet(w.wallet);setTimeout(()=>setCopiedWallet(null),1500);});}}
                             className="text-gray-500 hover:text-[#D4AF37] transition flex-shrink-0" title="Copy wallet address"
                           >
                             {copiedWallet===w.wallet
@@ -17392,9 +17509,7 @@
         <button aria-label="Copy"
           onClick={(e)=>{
             e.stopPropagation();
-            navigator.clipboard.writeText(text);
-            setCopied(true);
-            setTimeout(()=>setCopied(false),1500);
+            safeCopy(text,e,()=>{setCopied(true);setTimeout(()=>setCopied(false),1500);});
           }}
           className={`${className} hit transition inline-flex items-center`}
           title="Copy"
@@ -17526,7 +17641,7 @@
         </footer>
       </div>);
     const AffilMaintModal=({onClose})=>(
-      <Modal className="z-[9999] flex items-center justify-center p-4" style={{background:'rgba(0,0,0,0.78)',backdropFilter:'blur(4px)'}} onClose={onClose} label="Affiliates report under maintenance">
+      <Modal className="z-[9999] flex items-center justify-center p-4" style={{background:'rgba(0,0,0,0.78)',WebkitBackdropFilter:'blur(4px)',backdropFilter:'blur(4px)'}} onClose={onClose} label="Affiliates report under maintenance">
         <div onClick={e=>e.stopPropagation()} style={{width:'100%',maxWidth:560}}>
           <AffilMaintCard>
             <button type="button" onClick={onClose} style={{marginTop:22,padding:'10px 26px',borderRadius:12,border:'1px solid rgba(250,204,21,.4)',background:'rgba(234,179,8,.18)',color:'#fef08a',fontWeight:600,cursor:'pointer'}}>Got it</button>
@@ -18068,11 +18183,12 @@
                           // a54: a username with a space, & or # used to be pasted raw into the
                           // query string, so the onboarding page read a truncated id or none and
                           // credited the buyer to nobody.
-                          navigator.clipboard.writeText(`https://goptgc.com/#/ptgc-onboarding?referid=${encodeURIComponent(details.username)}`);
                           const btn=e.currentTarget;
-                          const originalHTML=btn.innerHTML;
-                          btn.innerHTML='<span class="text-green-400">✓ Copied!</span>';
-                          setTimeout(()=>{btn.innerHTML=originalHTML;},1500);
+                          safeCopy(`https://goptgc.com/#/ptgc-onboarding?referid=${encodeURIComponent(details.username)}`,e,()=>{
+                            const originalHTML=btn.innerHTML;
+                            btn.innerHTML='<span class="text-green-400">✓ Copied!</span>';
+                            setTimeout(()=>{btn.innerHTML=originalHTML;},1500);
+                          });
                         }}
                         className="flex-1 sm:flex-none flex flex-col items-center bg-gradient-to-r from-purple-500/20 to-purple-600/20 border border-purple-500/40 hover:border-purple-400/60 rounded-lg px-4 py-2 transition-all hover:shadow-lg hover:shadow-purple-500/20 min-w-0"
                         title="Click to copy affiliate link"

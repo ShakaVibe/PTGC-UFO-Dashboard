@@ -1153,7 +1153,7 @@
         return j;                       // may legitimately carry {error:{...}}
       }finally{clearTimeout(timeoutId);}
     };
-    const rpcFetch=async(body,timeout=8000)=>{
+    const _rpcFetchSingle=async(body,timeout=8000)=>{
       // Drift back to the primary once the sticky window on a fallback has expired.
       if(_rpcIdx!==0&&Date.now()-_rpcSince>RPC_STICKY_MS){_rpcIdx=0;}
       const n=RPC_ENDPOINTS.length;
@@ -1189,6 +1189,106 @@
          halved the range six times — up to ~7 minutes of retries per scan, three scans deep,
          while nothing was reachable. `transport` means the pool never got an answer at all. */
       return{result:null,transport:true,message:(lastErr&&lastErr.message)||'all endpoints failed'};
+    };
+    /* AUD-21: collect concurrent read-only calls for a few milliseconds and send JSON-RPC batches.
+       Each caller still receives its own response with its original id. Heavy log queries and
+       requests that are already arrays keep their existing path. A failed or unsupported batch
+       falls back to the original individual calls and endpoint failover. */
+    const RPC_BATCH_MAX=20,RPC_BATCH_WAIT_MS=10;
+    const RPC_BATCHABLE=new Set(['eth_call','eth_blockNumber','eth_chainId','eth_getBalance','eth_getCode','eth_getStorageAt','eth_getBlockByNumber','eth_getTransactionByHash','eth_getTransactionReceipt']);
+    let _rpcQueue=[],_rpcQueueTimer=null;
+    const _rpcBatchOff=RPC_ENDPOINTS.map(()=>0);
+    const _rpcLimited=r=>{const e=r&&r.error;return !!e&&(e.code===-32005||/rate limit|too many requests|429/i.test(e.message||''));};
+    const _rpcIndividual=item=>_rpcFetchSingle(item.body,item.timeout).then(item.resolve,item.reject);
+    const _rpcSendBatch=async items=>{
+      if(items.length===1){_rpcIndividual(items[0]);return;}
+      if(_rpcIdx!==0&&Date.now()-_rpcSince>RPC_STICKY_MS){_rpcIdx=0;}
+      const n=RPC_ENDPOINTS.length,now=Date.now();
+      const order=[];for(let i=0;i<n;i++)order.push((_rpcIdx+i)%n);
+      const fresh=order.filter(i=>now-_rpcFailedAt[i]>=RPC_COOLDOWN_MS);
+      const idx=(fresh.length?fresh:order)[0];
+      if(now<_rpcBatchOff[idx]){items.forEach(_rpcIndividual);return;}
+      const timeout=Math.max(...items.map(i=>i.timeout));
+      let answers=null;
+      try{
+        const j=await _rpcOnce(RPC_ENDPOINTS[idx],items.map((it,i)=>({...it.body,jsonrpc:'2.0',id:i})),timeout);
+        if(Array.isArray(j)){
+          answers=new Map();
+          for(const r of j){
+            if(!r||typeof r!=='object'||!Number.isInteger(r.id)||r.id<0||r.id>=items.length||answers.has(r.id)){answers=null;break;}
+            answers.set(r.id,r);
+          }
+        }else{
+          // The endpoint answered, but not with a batch: stop sending it batches for a while.
+          _rpcBatchOff[idx]=Date.now()+120000;
+        }
+      }catch(e){
+        // A short pause avoids paying the failed batch timeout again for every following group.
+        _rpcBatchOff[idx]=Date.now()+30000;
+      }
+      const good=[];
+      items.forEach((it,i)=>{
+        const r=answers&&answers.get(i);
+        if(!r||(!Object.prototype.hasOwnProperty.call(r,'result')&&!r.error)||_rpcLimited(r)){_rpcIndividual(it);return;}
+        const out={...r};
+        if(Object.prototype.hasOwnProperty.call(it.body,'id'))out.id=it.body.id;else delete out.id;
+        good.push([it,out]);
+      });
+      if(good.length){
+        _rpcFailedAt[idx]=0;
+        if(idx!==_rpcIdx){
+          _rpcIdx=idx;_rpcSince=Date.now();
+          console.warn('RPC failover → '+RPC_ENDPOINTS[idx]);
+        }
+      }
+      good.forEach(([it,out])=>it.resolve(out));
+    };
+    const _rpcFlush=()=>{
+      if(_rpcQueueTimer){clearTimeout(_rpcQueueTimer);_rpcQueueTimer=null;}
+      const items=_rpcQueue;_rpcQueue=[];
+      for(let i=0;i<items.length;i+=RPC_BATCH_MAX)_rpcSendBatch(items.slice(i,i+RPC_BATCH_MAX));
+    };
+    /* Existing read-only batch requests also fall back without changing successful responses. */
+    let _rpcExistingOff=0;
+    const _rpcSplit=async(items,send)=>{
+      const out=new Array(items.length);
+      let next=0;
+      const worker=async()=>{while(next<items.length){const i=next++;out[i]=await send(items[i]);}};
+      await Promise.all(Array.from({length:Math.min(4,items.length)},worker));
+      return out;
+    };
+    const _rpcExistingBatch=async(body,timeout)=>{
+      if(!body.length||!body.every(q=>q&&typeof q==='object'&&RPC_BATCHABLE.has(q.method)))return _rpcFetchSingle(body,timeout);
+      const res=Date.now()<_rpcExistingOff?{result:null,transport:true,message:'RPC batches temporarily unavailable'}:await _rpcFetchSingle(body,timeout);
+      let byId=new Map();
+      if(Array.isArray(res)){
+        for(const r of res){
+          if(!r||typeof r!=='object'||byId.has(r.id)){byId=new Map();break;}
+          byId.set(r.id,r);
+        }
+      }
+      const good=q=>{const r=byId.get(q.id);return r&&(Object.prototype.hasOwnProperty.call(r,'result')||r.error)&&!_rpcLimited(r);};
+      if(Array.isArray(res)&&body.every(good)&&res.length===body.length)return res;
+      const missing=body.filter(q=>!good(q));
+      if(missing.length){
+        // Probe once so a complete outage does not wait for every individual timeout.
+        const first=await _rpcFetchSingle(missing[0],timeout);
+        if(first&&first.transport)return Array.isArray(res)?res:first;
+        const rest=await _rpcSplit(missing.slice(1),q=>_rpcFetchSingle(q,timeout));
+        const retried=[first,...rest];
+        missing.forEach((q,i)=>byId.set(q.id,retried[i]));
+      }
+      if(!Array.isArray(res))_rpcExistingOff=Date.now()+30000;
+      return body.map(q=>{const r={...byId.get(q.id)};if(Object.prototype.hasOwnProperty.call(q,'id'))r.id=q.id;else delete r.id;return r;});
+    };
+    const rpcFetch=(body,timeout=8000)=>{
+      if(Array.isArray(body))return _rpcExistingBatch(body,timeout);
+      if(!body||Array.isArray(body)||typeof body!=='object'||!RPC_BATCHABLE.has(body.method))return _rpcFetchSingle(body,timeout);
+      return new Promise((resolve,reject)=>{
+        _rpcQueue.push({body,timeout,resolve,reject});
+        if(_rpcQueue.length>=RPC_BATCH_MAX)_rpcFlush();
+        else if(!_rpcQueueTimer)_rpcQueueTimer=setTimeout(_rpcFlush,RPC_BATCH_WAIT_MS);
+      });
     };
 
     const fmtUSD=n=>n==null||isNaN(n)?'\u2014':'$'+Math.floor(Number(n)).toLocaleString('en-US');
@@ -1898,7 +1998,7 @@
         return'$'+val.toFixed(2);
       };
       return(
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80" style={{backdropFilter:'blur(8px)'}} onClick={close}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80" style={{WebkitBackdropFilter:'blur(8px)',backdropFilter:'blur(8px)'}} onClick={close}>
           <div className="bg-[#0a0a0a] border-2 rounded-2xl max-w-lg w-full overflow-hidden" style={{borderColor:pc}} onClick={e=>e.stopPropagation()}>
             <div className="p-6 text-center" style={{background:`linear-gradient(180deg, ${pc}20 0%, transparent 100%)`}}>
               <div className="flex justify-center mb-4">
@@ -2197,7 +2297,7 @@
     /* round 27 (audit E3): on quota, drop the OLDEST points (not a third of the wallets) until it fits — same idea as the tx cache */
     const pfhSave=()=>{clearTimeout(pfhSaveT);pfhSaveT=setTimeout(()=>pfLsSet(PFH_LS,pfhCache,c=>{const all=[];Object.entries(c.v).forEach(([k,m])=>Object.keys(m).forEach(t=>all.push([+t,k])));if(!all.length)return false;all.sort((a,b)=>a[0]-b[0]);all.slice(0,Math.max(1,Math.ceil(all.length/10))).forEach(([t,k])=>{delete c.v[k][t];});return true;}),800);};
     let pfhEp=0;
-    const pfhRpc=async(body,tries=3)=>{
+    const pfhRpcSingle=async(body,tries=3)=>{
       for(let t=0;t<tries;t++){
         const ep=PFH_RPC[(pfhEp+t)%PFH_RPC.length];
         try{const ac=new AbortController();const to=setTimeout(()=>ac.abort(),PFH_RPC_TIMEOUT);
@@ -2207,6 +2307,31 @@
           pfhEp=(pfhEp+t)%PFH_RPC.length;return j;
         }catch(e){if(t===tries-1)throw e;}
       }
+    };
+    let pfhBatchOff=0;
+    const pfhRpc=async(body,tries=3)=>{
+      if(!Array.isArray(body)||!body.length||!body.every(q=>q&&RPC_BATCHABLE.has(q.method)))return pfhRpcSingle(body,tries);
+      let res=null;
+      if(Date.now()>=pfhBatchOff){try{res=await pfhRpcSingle(body,tries);}catch(e){res=null;}}
+      let byId=new Map();
+      if(Array.isArray(res)){
+        for(const r of res){
+          if(!r||typeof r!=='object'||byId.has(r.id)){byId=new Map();break;}
+          byId.set(r.id,r);
+        }
+      }
+      const good=q=>{const r=byId.get(q.id);return r&&(Object.prototype.hasOwnProperty.call(r,'result')||r.error)&&!_rpcLimited(r);};
+      if(Array.isArray(res)&&body.every(good)&&res.length===body.length)return res;
+      const missing=body.filter(q=>!good(q));
+      if(missing.length){
+        let first;
+        try{first=await pfhRpcSingle(missing[0],tries);}
+        catch(e){if(Array.isArray(res))return res;throw e;}
+        const rest=await _rpcSplit(missing.slice(1),async q=>{try{return await pfhRpcSingle(q,tries);}catch(e){return {jsonrpc:'2.0',id:q.id,result:null};}});
+        [first,...rest].forEach((r,i)=>byId.set(missing[i].id,{...r,id:missing[i].id}));
+      }
+      if(!Array.isArray(res))pfhBatchOff=Date.now()+30000;
+      return body.map(q=>byId.get(q.id));
     };
     /* timestamp → block: anchors at the head and ~7 / 30 / 90 / 180 / 365 / 420 days back, linear between them */
     let pfhAnchors=null,pfhAnchorsAt=0,pfhAnchorsP=null;

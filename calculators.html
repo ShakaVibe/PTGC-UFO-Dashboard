@@ -264,6 +264,21 @@
        the next endpoint; a well-formed JSON-RPC error object is returned as-is. The chosen
        endpoint is sticky for 2 min, then drifts back to the primary. All endpoints down →
        {result:null}, and every caller treats that as UNKNOWN (null), never as zero. */
+    /* AUD-29: clipboard with the existing legacy fallback; show Copied only after success. */
+    const safeCopy=(value,event,onSuccess,onFailure)=>{
+      const el=(event&&event.currentTarget)||onFailure||null;
+      const legacy=()=>{try{const t=document.createElement('textarea');t.value=value;t.setAttribute('readonly','');t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();const ok=document.execCommand('copy');t.remove();return ok;}catch(e){return false;}};
+      let p;
+      try{p=navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(value).then(()=>true,()=>legacy()):Promise.resolve(legacy());}catch(e){p=Promise.resolve(legacy());}
+      return Promise.resolve(p).catch(()=>false).then(ok=>{
+        if(el&&el.setAttribute){
+          if(ok){if(el.dataset.copyFailed!==undefined){const prev=el.dataset.copyFailed;if(prev)el.setAttribute('title',prev);else el.removeAttribute('title');delete el.dataset.copyFailed;}}
+          else{if(el.dataset.copyFailed===undefined)el.dataset.copyFailed=el.getAttribute('title')||'';el.setAttribute('title','Copy failed — select and copy manually');}
+        }
+        if(ok)onSuccess();
+        return ok;
+      });
+    };
     const RPC_ENDPOINTS=[
       'https://rpc.pulsechain.com',
       'https://rpc-pulsechain.g4mm4.io',
@@ -311,7 +326,7 @@
         TOKENS.UFO.feeRate=tot/10000;ufoFeesAt=Date.now();ufoFeesLive=true;
       }catch(e){console.warn('UFO fee read failed — config rates kept',e);}
     };
-    const rpcFetch=async(body,timeout=8000)=>{
+    const _rpcFetchSingle=async(body,timeout=8000)=>{
       // Drift back to the primary once the sticky window on a fallback has expired.
       if(_rpcIdx!==0&&Date.now()-_rpcSince>RPC_STICKY_MS){_rpcIdx=0;}
       const n=RPC_ENDPOINTS.length;
@@ -347,6 +362,106 @@
          halved the range six times — up to ~7 minutes of retries per scan, three scans deep,
          while nothing was reachable. `transport` means the pool never got an answer at all. */
       return{result:null,transport:true,message:(lastErr&&lastErr.message)||'all endpoints failed'};
+    };
+    /* AUD-21: collect concurrent read-only calls for a few milliseconds and send JSON-RPC batches.
+       Each caller still receives its own response with its original id. Heavy log queries and
+       requests that are already arrays keep their existing path. A failed or unsupported batch
+       falls back to the original individual calls and endpoint failover. */
+    const RPC_BATCH_MAX=20,RPC_BATCH_WAIT_MS=10;
+    const RPC_BATCHABLE=new Set(['eth_call','eth_blockNumber','eth_chainId','eth_getBalance','eth_getCode','eth_getStorageAt','eth_getBlockByNumber','eth_getTransactionByHash','eth_getTransactionReceipt']);
+    let _rpcQueue=[],_rpcQueueTimer=null;
+    const _rpcBatchOff=RPC_ENDPOINTS.map(()=>0);
+    const _rpcLimited=r=>{const e=r&&r.error;return !!e&&(e.code===-32005||/rate limit|too many requests|429/i.test(e.message||''));};
+    const _rpcIndividual=item=>_rpcFetchSingle(item.body,item.timeout).then(item.resolve,item.reject);
+    const _rpcSendBatch=async items=>{
+      if(items.length===1){_rpcIndividual(items[0]);return;}
+      if(_rpcIdx!==0&&Date.now()-_rpcSince>RPC_STICKY_MS){_rpcIdx=0;}
+      const n=RPC_ENDPOINTS.length,now=Date.now();
+      const order=[];for(let i=0;i<n;i++)order.push((_rpcIdx+i)%n);
+      const fresh=order.filter(i=>now-_rpcFailedAt[i]>=RPC_COOLDOWN_MS);
+      const idx=(fresh.length?fresh:order)[0];
+      if(now<_rpcBatchOff[idx]){items.forEach(_rpcIndividual);return;}
+      const timeout=Math.max(...items.map(i=>i.timeout));
+      let answers=null;
+      try{
+        const j=await _rpcOnce(RPC_ENDPOINTS[idx],items.map((it,i)=>({...it.body,jsonrpc:'2.0',id:i})),timeout);
+        if(Array.isArray(j)){
+          answers=new Map();
+          for(const r of j){
+            if(!r||typeof r!=='object'||!Number.isInteger(r.id)||r.id<0||r.id>=items.length||answers.has(r.id)){answers=null;break;}
+            answers.set(r.id,r);
+          }
+        }else{
+          // The endpoint answered, but not with a batch: stop sending it batches for a while.
+          _rpcBatchOff[idx]=Date.now()+120000;
+        }
+      }catch(e){
+        // A short pause avoids paying the failed batch timeout again for every following group.
+        _rpcBatchOff[idx]=Date.now()+30000;
+      }
+      const good=[];
+      items.forEach((it,i)=>{
+        const r=answers&&answers.get(i);
+        if(!r||(!Object.prototype.hasOwnProperty.call(r,'result')&&!r.error)||_rpcLimited(r)){_rpcIndividual(it);return;}
+        const out={...r};
+        if(Object.prototype.hasOwnProperty.call(it.body,'id'))out.id=it.body.id;else delete out.id;
+        good.push([it,out]);
+      });
+      if(good.length){
+        _rpcFailedAt[idx]=0;
+        if(idx!==_rpcIdx){
+          _rpcIdx=idx;_rpcSince=Date.now();
+          console.warn('RPC failover → '+RPC_ENDPOINTS[idx]);
+        }
+      }
+      good.forEach(([it,out])=>it.resolve(out));
+    };
+    const _rpcFlush=()=>{
+      if(_rpcQueueTimer){clearTimeout(_rpcQueueTimer);_rpcQueueTimer=null;}
+      const items=_rpcQueue;_rpcQueue=[];
+      for(let i=0;i<items.length;i+=RPC_BATCH_MAX)_rpcSendBatch(items.slice(i,i+RPC_BATCH_MAX));
+    };
+    /* Existing read-only batch requests also fall back without changing successful responses. */
+    let _rpcExistingOff=0;
+    const _rpcSplit=async(items,send)=>{
+      const out=new Array(items.length);
+      let next=0;
+      const worker=async()=>{while(next<items.length){const i=next++;out[i]=await send(items[i]);}};
+      await Promise.all(Array.from({length:Math.min(4,items.length)},worker));
+      return out;
+    };
+    const _rpcExistingBatch=async(body,timeout)=>{
+      if(!body.length||!body.every(q=>q&&typeof q==='object'&&RPC_BATCHABLE.has(q.method)))return _rpcFetchSingle(body,timeout);
+      const res=Date.now()<_rpcExistingOff?{result:null,transport:true,message:'RPC batches temporarily unavailable'}:await _rpcFetchSingle(body,timeout);
+      let byId=new Map();
+      if(Array.isArray(res)){
+        for(const r of res){
+          if(!r||typeof r!=='object'||byId.has(r.id)){byId=new Map();break;}
+          byId.set(r.id,r);
+        }
+      }
+      const good=q=>{const r=byId.get(q.id);return r&&(Object.prototype.hasOwnProperty.call(r,'result')||r.error)&&!_rpcLimited(r);};
+      if(Array.isArray(res)&&body.every(good)&&res.length===body.length)return res;
+      const missing=body.filter(q=>!good(q));
+      if(missing.length){
+        // Probe once so a complete outage does not wait for every individual timeout.
+        const first=await _rpcFetchSingle(missing[0],timeout);
+        if(first&&first.transport)return Array.isArray(res)?res:first;
+        const rest=await _rpcSplit(missing.slice(1),q=>_rpcFetchSingle(q,timeout));
+        const retried=[first,...rest];
+        missing.forEach((q,i)=>byId.set(q.id,retried[i]));
+      }
+      if(!Array.isArray(res))_rpcExistingOff=Date.now()+30000;
+      return body.map(q=>{const r={...byId.get(q.id)};if(Object.prototype.hasOwnProperty.call(q,'id'))r.id=q.id;else delete r.id;return r;});
+    };
+    const rpcFetch=(body,timeout=8000)=>{
+      if(Array.isArray(body))return _rpcExistingBatch(body,timeout);
+      if(!body||Array.isArray(body)||typeof body!=='object'||!RPC_BATCHABLE.has(body.method))return _rpcFetchSingle(body,timeout);
+      return new Promise((resolve,reject)=>{
+        _rpcQueue.push({body,timeout,resolve,reject});
+        if(_rpcQueue.length>=RPC_BATCH_MAX)_rpcFlush();
+        else if(!_rpcQueueTimer)_rpcQueueTimer=setTimeout(_rpcFlush,RPC_BATCH_WAIT_MS);
+      });
     };
     /* A hex word from eth_call, or null when the read did not happen ({result:null} from the pool,
        a JSON-RPC error, or an empty '0x' from a reverted call). Never coerce a failed read to 0. */
@@ -470,6 +585,26 @@
 
     /* calc4 (New Capital Simulator): fee-paying $ per day read from the chain file (swap-volume.json: measured fees ÷ fee rate ÷ days),
        per token, complete windows only, and only while the file is under 12 h old. Same rule as the Rewards presets. */
+    /* AUD-27: share one download and parse across Calculators. A short cache covers sequential
+       steps of the same load; later refreshes fetch again, and failures are not cached. */
+    let _calcSwapVol=null;
+    const calcSwapVolumeFetch=()=>{
+      const url='https://raw.githubusercontent.com/shakavibe/PTGC-UFO-Dashboard/main/data/swap-volume.json?t='+Math.floor(Date.now()/600000);
+      const c=_calcSwapVol;
+      if(c&&c.url===url&&(c.pending||Date.now()-c.at<10000))return c.promise;
+      const entry={url,pending:true,at:0,promise:null};
+      entry.promise=fetch(url).then(async r=>{
+        if(!r.ok)throw new Error('HTTP '+r.status);
+        const j=await r.json();
+        entry.pending=false;entry.at=Date.now();
+        return{ok:true,json:async()=>j};
+      }).catch(()=>{
+        if(_calcSwapVol===entry)_calcSwapVol=null;
+        return{ok:false,json:async()=>null};
+      });
+      _calcSwapVol=entry;
+      return entry.promise;
+    };
     const calcFeePayingFromFile=(j,tkn)=>{
       const none={fp24h:null,fp7d:null,fp30d:null,fp90d:null};
       try{
@@ -3083,7 +3218,7 @@ if(p>0)setRwdPtgcPrice(p);
           try{
             const chainP=(async()=>{
               try{
-                const r=await fetch('https://raw.githubusercontent.com/shakavibe/PTGC-UFO-Dashboard/main/data/swap-volume.json?t='+Math.floor(Date.now()/600000));
+                const r=await calcSwapVolumeFetch();
                 return r.ok?await r.json():null;
               }catch(e){return null;}
             })();
@@ -5627,7 +5762,7 @@ if(p>0)setRwdPtgcPrice(p);
              swap-volume backup is not needed, so UFO skips its GeckoTerminal pool reads (fewer requests, no rate-limit noise). */
           let fpOk=false, x={fp24h:null,fp7d:null,fp30d:null,fp90d:null};
           try{
-            const r=await fetch('https://raw.githubusercontent.com/shakavibe/PTGC-UFO-Dashboard/main/data/swap-volume.json?t='+Math.floor(Date.now()/600000));
+            const r=await calcSwapVolumeFetch();
             const j=r.ok?await r.json():null;
             if(cancelled)return;
             const t=j&&j.tokens&&j.tokens[token]&&j.tokens[token].periods;
@@ -5704,7 +5839,7 @@ if(p>0)setRwdPtgcPrice(p);
             }
             /* calc4: re-read the chain fee-paying file so the active token's fee-paying presets stay current. */
             try{
-              const rr=await fetch('https://raw.githubusercontent.com/shakavibe/PTGC-UFO-Dashboard/main/data/swap-volume.json?t='+Math.floor(Date.now()/600000));
+              const rr=await calcSwapVolumeFetch();
               const jj=rr.ok?await rr.json():null;
               if(cancelled)return;
               const fpa=calcFeePayingFromFile(jj,token);
@@ -5778,7 +5913,7 @@ if(p>0)setRwdPtgcPrice(p);
         setToken(next);
       };
       
-      const copyAddress=()=>{navigator.clipboard.writeText(cfg.address);setCopied(true);setTimeout(()=>setCopied(false),2000)};
+      const copyAddress=(e)=>{safeCopy(cfg.address,e,()=>{setCopied(true);setTimeout(()=>setCopied(false),2000);});};
       
       // Header computed values
       const plsRatio=data?.price&&pls?(data.price/pls).toFixed(2):'\u2014';

@@ -53,6 +53,21 @@
       window.addEventListener('load',function(){setTimeout(stuck,20000);});})();
   </script>
   <script type="text/babel" data-presets="react">
+    /* AUD-29: clipboard with the existing legacy fallback; show Copied only after success. */
+    const safeCopy=(value,event,onSuccess,onFailure)=>{
+      const el=(event&&event.currentTarget)||onFailure||null;
+      const legacy=()=>{try{const t=document.createElement('textarea');t.value=value;t.setAttribute('readonly','');t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();const ok=document.execCommand('copy');t.remove();return ok;}catch(e){return false;}};
+      let p;
+      try{p=navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(value).then(()=>true,()=>legacy()):Promise.resolve(legacy());}catch(e){p=Promise.resolve(legacy());}
+      return Promise.resolve(p).catch(()=>false).then(ok=>{
+        if(el&&el.setAttribute){
+          if(ok){if(el.dataset.copyFailed!==undefined){const prev=el.dataset.copyFailed;if(prev)el.setAttribute('title',prev);else el.removeAttribute('title');delete el.dataset.copyFailed;}}
+          else{if(el.dataset.copyFailed===undefined)el.dataset.copyFailed=el.getAttribute('title')||'';el.setAttribute('title','Copy failed — select and copy manually');}
+        }
+        if(ok)onSuccess();
+        return ok;
+      });
+    };
     const {useState,useEffect,useMemo}=React;
     
     // Format number with abbreviations
@@ -1437,9 +1452,7 @@
                       <button
                         onClick={(e) => {
                           e.preventDefault();
-                          navigator.clipboard.writeText(text);
-                          setCopied(true);
-                          setTimeout(() => setCopied(false), 1500);
+                          safeCopy(text,e,() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
                         }}
                         className={`${small ? 'text-[10px] px-1' : 'text-xs px-1.5'} py-0.5 rounded ${
                           copied 
