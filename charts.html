@@ -4,11 +4,11 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
 <title>The Grays — Charts</title>
-<meta name="description" content="Live PTGC &amp; UFO price charts on PulseChain — candles by pair and timeframe, ratio charts, and a shareable chart image.">
+<meta name="description" content="Compare the percentage performance of PTGC, UFO, PulseChain tokens, and major crypto assets from 24H to 1Y, and share the chart as an image.">
 <meta name="theme-color" content="#0a0a0a">
 <link rel="canonical" href="https://ptgc-ufo.com/charts.html">
 <meta property="og:title" content="The Grays — Charts">
-<meta property="og:description" content="Live PTGC &amp; UFO price charts on PulseChain — candles by pair and timeframe, ratio charts, and a shareable chart image.">
+<meta property="og:description" content="Compare the percentage performance of PTGC, UFO, PulseChain tokens, and major crypto assets from 24H to 1Y, and share the chart as an image.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="The Grays Dashboard">
 <meta property="og:url" content="https://ptgc-ufo.com/charts.html">
@@ -17,7 +17,7 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="The Grays — Charts">
-<meta name="twitter:description" content="Live PTGC &amp; UFO price charts on PulseChain — candles by pair and timeframe, ratio charts, and a shareable chart image.">
+<meta name="twitter:description" content="Compare the percentage performance of PTGC, UFO, PulseChain tokens, and major crypto assets from 24H to 1Y, and share the chart as an image.">
 <meta name="twitter:image" content="https://ptgc-ufo.com/share-preview.png">
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">   <!-- Audit IV e38: real files (iOS ignores a data: URI) -->
@@ -357,6 +357,7 @@
         <div id="statusTxt"><span class="dot spin"></span>Loading&#8230;</div>
         <div id="statusTime"></div>
       </div>
+      <div class="status-row" id="staticDataNote" role="status" style="display:none;color:rgba(255,255,255,0.6)"></div>
       <div class="chart-inner">
         <div class="chart-head" style="display:flex;align-items:center;gap:12px">
           <div id="chartLogos" style="display:flex;align-items:center;gap:8px;flex-shrink:0"></div>
@@ -367,7 +368,7 @@
         </div>
         <div class="chart-area">
           <canvas id="mainChart"></canvas>
-          <div class="loading" id="loadOverlay"><div class="spinner"></div><div class="load-msg" id="loadMsg">Loading&#8230;</div></div>
+          <div class="loading" id="loadOverlay"><div class="spinner"></div><div class="load-msg" id="loadMsg">Loading&#8230;</div><button class="refresh-btn" id="chartDataRetry" onclick="retryStaticChartData()" style="display:none">Retry</button></div>
         </div>
         <div class="chart-legend" id="chartLegend" style="display:none"></div>
       </div>
@@ -798,6 +799,112 @@ const CG_IDS = { BTC: 'bitcoin', ETH: 'ethereum', SOL: 'solana', BNB: 'binanceco
    Leave '' to use the keyless public endpoint (works, just rate-limited). */
 const COINGECKO_DEMO_KEY = '';
 
+/* AUD-20: if GitHub raw is unavailable, use the copy published with the site.
+   The published copy changes only on a deploy, so say when that copy was updated. */
+const _staticSource = { daily: null, intraday: null };
+async function readStaticChartFile(url, label, signal) {
+  const c = new AbortController();
+  const abort = () => c.abort();
+  if (signal) {
+    if (signal.aborted) c.abort();
+    else signal.addEventListener('abort', abort, { once: true });
+  }
+  const timer = setTimeout(abort, 15000);
+  try {
+    const r = await fetch(url, { signal: c.signal });
+    if (!r.ok) throw new Error('static ' + label + ' HTTP ' + r.status);
+    return await r.json();
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', abort);
+  }
+}
+async function fetchStaticChartFile(kind, url, file, signal) {
+  const valid = (json) => {
+    if (!json || !json.tokens) throw new Error('static ' + kind + ' file has no tokens');
+    if (kind === 'intraday' && !(Date.now() - Date.parse(json.lastUpdated || 0) < INTRADAY_MAX_AGE_MS))
+      throw new Error('static intraday file is too old — ignored');
+    return json;
+  };
+  let json;
+  try {
+    json = valid(await readStaticChartFile(url, kind, signal));
+    _staticSource[kind] = { state: 'live' };
+  } catch (e) {
+    if (signal && signal.aborted) throw e;
+    try {
+      json = valid(await readStaticChartFile('data/' + file, kind, signal));
+      _staticSource[kind] = { state: 'fallback', lastUpdated: json.lastUpdated };
+    } catch (e2) {
+      if (signal && signal.aborted) throw e2;
+      _staticSource[kind] = { state: 'error' };
+      renderStaticChartNotice();
+      throw e2;
+    }
+  }
+  renderStaticChartNotice();
+  return json;
+}
+function retryStaticChartData() {
+  _staticDailyPromise = null; _staticDailyHour = null;
+  _staticSource.daily = null; _staticSource.intraday = null;
+  renderStaticChartNotice();
+  clearCacheAndRefresh();
+}
+function renderStaticChartNotice() {
+  const note = document.getElementById('staticDataNote');
+  const ld = document.getElementById('loadOverlay');
+  if (!note || !ld) return;
+  let st = _staticSource[getTier(getDays()) === 'daily' ? 'daily' : 'intraday'];
+  if (st && st.state === 'error' && _staticSource.daily && _staticSource.daily.state === 'fallback') st = _staticSource.daily;
+  const on = Object.values(TOKENS).filter(t => t.on);
+  const any = on.some(t => t._data && t._data.length >= 2);
+  const full = on.length > 0 && on.every(t => t._data && t._data.length >= 2 && !t._limited);
+  const spinner = ld.querySelector('.spinner');
+  const overlayRetry = document.getElementById('chartDataRetry');
+  note.textContent = '';
+  note.style.display = 'none';
+  if (overlayRetry) overlayRetry.style.display = 'none';
+  if (!st || st.state === 'live' || (st.state === 'error' && (!on.length || full))) {
+    if (ld.dataset.staticError) {
+      delete ld.dataset.staticError;
+      spinner.hidden = false;
+      document.getElementById('loadMsg').textContent = 'Loading...';
+      ld.style.display = 'none';
+    }
+    return;
+  }
+  if (st.state === 'fallback') {
+    const t = Date.parse(st.lastUpdated || '');
+    const stamp = isFinite(t) ? new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'unknown time';
+    note.textContent = 'GitHub is unavailable — showing the chart data saved with this site, updated ' + stamp + '.';
+    note.style.display = 'flex';
+    return;
+  }
+  const msg = 'Could not load chart data from GitHub or this site.';
+  if (!any) {
+    ld.dataset.staticError = '1';
+    spinner.hidden = true;
+    document.getElementById('loadMsg').textContent = msg;
+    overlayRetry.style.display = 'flex';
+    ld.style.display = 'flex';
+  } else {
+    if (ld.dataset.staticError) {
+      delete ld.dataset.staticError;
+      spinner.hidden = false;
+      ld.style.display = 'none';
+    }
+    note.textContent = msg;
+    const b = document.createElement('button');
+    b.className = 'refresh-btn'; b.textContent = 'Retry'; b.onclick = retryStaticChartData;
+    note.appendChild(b);
+    note.style.display = 'flex';
+    note.style.justifyContent = 'flex-start';
+    note.style.gap = '8px';
+    note.style.flexWrap = 'wrap';
+  }
+}
+
 let _staticDailyPromise = null;
 let _staticDailyHour = null;
 async function loadStaticDaily(signal) {
@@ -807,9 +914,7 @@ async function loadStaticDaily(signal) {
   if (_staticDailyPromise && _staticDailyHour === hourKey) return _staticDailyPromise;
   _staticDailyHour = hourKey;
   _staticDailyPromise = (async () => {
-    const r = await fetch(`${STATIC_DAILY_URL}?t=${hourKey}`, { signal });
-    if (!r.ok) throw new Error(`static daily HTTP ${r.status}`);
-    const json = await r.json();
+    const json = await fetchStaticChartFile('daily', STATIC_DAILY_URL + '?t=' + hourKey, 'charts-data.json', signal);
     console.log('Static daily series loaded:', json && json.lastUpdated,
                 '—', Object.keys((json && json.tokens) || {}).length, 'tokens');
     return json;
@@ -844,9 +949,7 @@ async function loadStaticIntraday() {
   if (_staticIntradayPromise && _staticIntradayKey === key) return _staticIntradayPromise;
   _staticIntradayKey = key;
   _staticIntradayPromise = (async () => {
-    const r = await fetch(`${STATIC_INTRADAY_URL}?t=${key}`);
-    if (!r.ok) throw new Error(`static intraday HTTP ${r.status}`);
-    const json = await r.json();
+    const json = await fetchStaticChartFile('intraday', STATIC_INTRADAY_URL + '?t=' + key, 'charts-intraday.json');
     const age = Date.now() - Date.parse((json && json.lastUpdated) || 0);
     console.log('Static intraday series loaded:', json && json.lastUpdated, `(${Math.round(age / 60000)} min old) —`, Object.keys((json && json.tokens) || {}).length, 'tokens');
     if (!(age < INTRADAY_MAX_AGE_MS)) throw new Error(`static intraday file is ${Math.round(age / 3600000)} h old — ignored`);
@@ -1339,7 +1442,10 @@ async function fetchRetry(url, retries = 3, delayMs = 1000, externalSignal, head
 }
 
 function setStatus(msg) { document.getElementById('statusTxt').innerHTML = msg }
-function setLoadMsg(msg) { document.getElementById('loadMsg').textContent = msg }
+function setLoadMsg(msg) {
+  if (document.getElementById('loadOverlay').dataset.staticError) return;
+  document.getElementById('loadMsg').textContent = msg;
+}
 
 /* ═══════════════════════════════════════════════════════════════
    SHARED DATA HELPERS
@@ -1497,6 +1603,7 @@ function startWatchdog() {
       pendingGo = false;
       if (activeAbortController) { activeAbortController.abort(); activeAbortController = null; }
       document.getElementById('loadOverlay').style.display = 'none';
+      renderStaticChartNotice();
       document.getElementById('refreshBtn').classList.remove('spinning');
       updateStatusLine();
     }
@@ -1639,6 +1746,12 @@ async function go() {
   const tier = getTier(days);
   const ld = document.getElementById('loadOverlay');
   const rb = document.getElementById('refreshBtn');
+  if (ld.dataset.staticError) {
+    delete ld.dataset.staticError;
+    ld.querySelector('.spinner').hidden = false;
+    document.getElementById('chartDataRetry').style.display = 'none';
+    ld.style.display = 'none';
+  }
   Object.values(TOKENS).forEach(t => { delete t._file; });   // the intraday file's series for THIS tier only (phase 0.5)
 
   try {
@@ -1741,6 +1854,7 @@ async function go() {
             setCached(k, tier, data, false);
             applyTokenData(k, data, false, days);
             ld.style.display = 'none';
+            renderStaticChartNotice();
             renderChart(); renderSummary();
           }
         } catch (e) { if (e.name !== 'AbortError') console.warn(`Moralis fetch failed for ${k}:`, e); }
@@ -1759,6 +1873,7 @@ async function go() {
             setCached(k, tier, data, false);
             applyTokenData(k, data, false, days);
             ld.style.display = 'none';
+            renderStaticChartNotice();
             renderChart(); renderSummary();
           }
         } catch (e) { if (e.name !== 'AbortError') console.warn(`CC fetch failed for ${k}:`, e); }
@@ -1848,6 +1963,7 @@ async function go() {
     // spinner and watchdog alone (2026-10-06).
     if (currentGen === fetchGeneration) {
       ld.style.display = 'none';
+      renderStaticChartNotice();
       rb.classList.remove('spinning');
       isRefreshing = false;
       clearTimeout(_watchdogTimer);

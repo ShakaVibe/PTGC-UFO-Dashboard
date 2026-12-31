@@ -176,6 +176,8 @@ const dsAnswer=(url)=>{
   const slow=+process.env.SLOW||0,slowHist=+process.env.SLOW_HISTORY||0,slowUfo=+process.env.SLOW_UFO||0;const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   await page.route('**/*',async r=>{
     const u=r.request().url();
+    if(process.env.OUTAGE==='ufo-burns'&&/raw\.githubusercontent\.com\/.*\/data\/ufo-ptgc-burns\.json/.test(u))return r.abort('failed');
+    if(process.env.OUTAGE==='github-raw'&&/raw\.githubusercontent\.com/.test(u))return r.abort('failed');
     if(slow&&/rpc\.pulsechain|g4mm4|publicnode|api\.dexscreener\.com|api\.scan\.pulsechain/.test(u))await sleep(slow);
     if(slowUfo&&UFO_ADDR.test(u))await sleep(slowUfo);
     if(process.env.SLOW_SCAN&&/api\.scan\.pulsechain/.test(u))await sleep(+process.env.SLOW_SCAN);   // SLOW_SCAN=ms (round 30): only the PulseScan reads wait → the chart's trades loader stays up   // SLOW_UFO=ms: only the UFO token's DexScreener calls wait → the UFO load always lands AFTER a PTGC load started later (a7)
