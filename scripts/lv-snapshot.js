@@ -5,6 +5,7 @@
 const fs = require('fs');
 const { writeAtomic } = require('./fs-atomic.js');   // Audit VI item 6: tmp + rename, so a killed run never commits a half-written file
 const https = require('https');
+const PH = require('./pool-history.js');
 
 // Config
 // MIGRATION: UFO's address was still the pre-migration contract, so every UFO
@@ -86,7 +87,25 @@ async function processToken(name) {
     pairDetails.push({ quote, isCore, liquidity: liq, volume: vol, dexId: p.dexId || 'unknown' });
   }
 
-  return { coreLiquidity, totalLiquidity, coreVolume, totalVolume, pairCount: pairs.length, pairs: pairDetails };
+  // AUD-12: DexScreener's token list stops at 30 pairs. Add liquidity from every other known
+  // pool. Volume deliberately stays on the original list: it matches the published DexScreener figure.
+  let pairCount = pairs.length, expansionError = null;
+  if (pairs.length && totalLiquidity > 0) {
+    try {
+      const extras = await PH.extraDexPairs('./data', name, pairs);
+      for (const p of extras) {
+        const liq = parseFloat(p.liquidity?.usd) || 0;
+        totalLiquidity += liq;
+        if (isPairCore(p, addr)) coreLiquidity += liq;
+      }
+      pairCount += extras.length;
+      console.log('  ' + name + ': liquidity from ' + pairCount + ' pools (' + extras.length + ' beyond the original ' + pairs.length + '); volume unchanged');
+    } catch (e) {
+      expansionError = e.message;
+    }
+  }
+
+  return { coreLiquidity, totalLiquidity, coreVolume, totalVolume, pairCount, pairs: pairDetails, expansionError };
 }
 
 async function main() {
@@ -110,8 +129,16 @@ async function main() {
     process.exit(1);
   }
 
+  const expanded = [['PTGC', ptgc], ['UFO', ufo]].filter(([, t]) => t.expansionError);
+  if (expanded.length) {
+    for (const [name, t] of expanded) console.error(name + ': additional pools unavailable — ' + t.expansionError);
+    console.error('Refusing to append a partial liquidity snapshot; the history file is unchanged.');
+    process.exit(1);
+  }
+
   const snapshot = {
     timestamp: new Date().toISOString(),
+    coverage: 'all-pools',
     PTGC: {
       coreLiquidity: ptgc.coreLiquidity,
       totalLiquidity: ptgc.totalLiquidity,
@@ -129,20 +156,42 @@ async function main() {
   };
 
   // Ensure data directory exists
-  if (!fs.existsSync('data')) fs.mkdirSync('data');
+  const dryDir = PH.dryRunDir();
+  const outDir = dryDir || 'data';
+  if (!dryDir && !fs.existsSync('data')) fs.mkdirSync('data');
 
   // Append to snapshots file
-  const snapshotsPath = 'data/lv-snapshots.json';
+  let snapshotsPath = 'data/lv-snapshots.json';
+  if (dryDir && fs.existsSync(dryDir + '/lv-snapshots.json')) snapshotsPath = dryDir + '/lv-snapshots.json';
   let snapshots = [];
   if (fs.existsSync(snapshotsPath)) {
     try { snapshots = JSON.parse(fs.readFileSync(snapshotsPath, 'utf8')); }
     catch (e) { console.error(`lv-snapshots.json exists but cannot be read (${e.message}) — refusing to replace the only copy with a one-row file`); process.exit(1); }   // Audit IV e23
   }
+  // A sudden >50% loss of liquidity is held back until the next run confirms it.
+  const latestPath = outDir + '/lv-latest.json';
+  let previousLatest = null;
+  try { previousLatest = JSON.parse(fs.readFileSync(fs.existsSync(latestPath) ? latestPath : 'data/lv-latest.json', 'utf8')); } catch (e) {}
+  const pending = {};
+  let rejected = false;
+  for (const name of ['PTGC', 'UFO']) {
+    const check = { snapshots: snapshots.map(s => ({ timestamp: s.timestamp, [name]: s[name]?.totalLiquidity })) };
+    if (previousLatest?.pendingDrops?.[name]) check.pendingDrops = { [name]: previousLatest.pendingDrops[name] };
+    if (!PH.checkWrite(check, 'lv-snapshots', name, snapshot[name].totalLiquidity, snapshot.timestamp)) rejected = true;
+    if (check.pendingDrops?.[name]) pending[name] = check.pendingDrops[name];
+  }
+  if (rejected) {
+    // Preserve the last accepted values and remember the rejected reading for confirmation.
+    if (previousLatest) writeAtomic(latestPath, JSON.stringify({ ...previousLatest, pendingDrops: pending }, null, 2));
+    console.error('Refusing to append an unconfirmed liquidity drop; lv-snapshots.json is unchanged.');
+    process.exit(1);
+  }
+
   snapshots.push(snapshot);
-  writeAtomic(snapshotsPath, JSON.stringify(snapshots, null, 2));
+  writeAtomic(outDir + '/lv-snapshots.json', JSON.stringify(snapshots, null, 2));
 
   // Write latest snapshot
-  writeAtomic('data/lv-latest.json', JSON.stringify(snapshot, null, 2));
+  writeAtomic(outDir + '/lv-latest.json', JSON.stringify(snapshot, null, 2));
 
   console.log('Snapshot captured:');
   console.log(`  PTGC - Core Liq: $${ptgc.coreLiquidity.toFixed(0)} | Core Vol: $${ptgc.coreVolume.toFixed(0)} | Pairs: ${ptgc.pairCount}`);

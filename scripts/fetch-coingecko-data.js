@@ -10,7 +10,9 @@
  * OPTIMIZATIONS vs original:
  *  1. Proactive 1200ms delay before every CoinGecko call → zero rate-limit hits
  *  2. Batch pool-info fetches via /pools/multi (up to 30 at once) → cuts ~50 calls to 2
- *  3. NO pool cap — ALL pools processed regardless of count
+ *  3. Liquidity, LP and transaction HISTORY cover every discovered pool (paginated list +
+ *     on-chain swap-volume pools). Volume, and the current coingecko-data figures, keep the
+ *     original first-page pool set, so the published volume does not change.
  *  4. Retries: 3 → 2, rate-limit wait: 60s → 30s
  *  5. Free APIs (PulseScan, DexScreener) use 500ms delay only
  *  6. Delay lives in fetchAPI only — no scattered sleep() calls
@@ -18,6 +20,7 @@
 
 const fs   = require('fs');
 const path = require('path');
+const PH = require('./pool-history.js');
 
 // ─── Configuration ─────────────────────────────────────────────────────────────
 const CONFIG = {
@@ -210,6 +213,7 @@ async function fetchTrades(poolAddress) {
 }
 
 // ─── Free API fetchers ─────────────────────────────────────────────────────────
+const DEX_BASE_PAIRS = {};
 
 async function fetchHolderCount(address) {
   try {
@@ -232,6 +236,7 @@ async function fetchTokensInLP(address) {
     const res = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${address}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
+    DEX_BASE_PAIRS[address.toLowerCase()] = data.pairs || [];
     if (!data.pairs?.length) return 0;
     let total = 0;
     for (const pair of data.pairs) {
@@ -277,9 +282,11 @@ function processTrades(trades) {
 }
 
 // ─── File helpers ──────────────────────────────────────────────────────────────
+const DRY_DIR = PH.dryRunDir();
 
 function loadHistory(filename) {
-  const fp = path.join(CONFIG.outputDir, filename);
+  let fp = path.join(CONFIG.outputDir, filename);
+  if (DRY_DIR && fs.existsSync(path.join(DRY_DIR, filename))) fp = path.join(DRY_DIR, filename);
   try {
     if (fs.existsSync(fp)) return JSON.parse(fs.readFileSync(fp, 'utf8'));
   } catch (e) { console.error(`Error loading ${filename}:`, e.message); }
@@ -287,11 +294,102 @@ function loadHistory(filename) {
 }
 
 function saveData(filename, data) {
-  if (!fs.existsSync(CONFIG.outputDir)) fs.mkdirSync(CONFIG.outputDir, { recursive: true });
-  const fp = path.join(CONFIG.outputDir, filename);
+  const dir = DRY_DIR || CONFIG.outputDir;
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const fp = path.join(dir, filename);
   fs.writeFileSync(fp + '.tmp', JSON.stringify(data, null, 2));   // c22: tmp + rename — a job timeout never stages a half-written file
   fs.renameSync(fp + '.tmp', fp);
   console.log(`Saved: ${fp}`);
+}
+
+/* AUD-12: discover every pool for the history files. The first page remains the set used
+   for volume and the current snapshot. Additional pools need no per-pool OHLCV or trade
+   calls: the listing and /pools/multi already carry reserves and 24 h transaction counts. */
+async function expandedHistory(tokenName, tokenConfig, firstPage, firstInfo, result) {
+  const registry = PH.knownPools('./data', tokenName);
+  const found = new Map();
+  const add = p => {
+    const a = PH.geckoAddress(p);
+    if (PH.validAddr(a) && PH.geckoMatches(p, tokenName) && !found.has(a)) found.set(a, p);
+  };
+  firstPage.forEach(add);
+  const first = new Set(firstPage.map(p => PH.lower(p.id?.split('_')[1])).filter(Boolean));
+
+  const out = { ok: false, liquidity: null, transactions: null, tokensInLP: null, pools: [] };
+  try {
+    if (!firstPage.length) throw new Error('first pool page unavailable');
+    // This CoinGecko endpoint serves pages 1 through 10; the registry supplies any remainder.
+    let page = 1, last = firstPage;
+    while (last.length >= 20 && page < 10) {
+      page++;
+      const data = await fetchAPI('/onchain/networks/' + CONFIG.network + '/tokens/' + tokenConfig.address + '/pools?page=' + page);
+      if (!Array.isArray(data?.data)) throw new Error('pool list page ' + page + ' unavailable');
+      const before = found.size;
+      data.data.forEach(add);
+      last = data.data;
+      if (found.size === before && last.length) break;
+    }
+
+    const info = new Map();
+    for (const [a, p] of found) if (!first.has(a) && p.attributes) info.set(a, p.attributes);
+
+    const missing = [...registry.keys()].filter(a => !first.has(a) && !found.has(a));
+    for (let i = 0; i < missing.length; i += 30) {
+      const chunk = missing.slice(i, i + 30);
+      const data = await fetchAPI('/onchain/networks/' + CONFIG.network + '/pools/multi/' + chunk.join(','));
+      if (!Array.isArray(data?.data)) throw new Error('additional pool batch unavailable');
+      const asked = new Set(chunk);
+      for (const p of data.data) {
+        const a = PH.geckoAddress(p);
+        if (!asked.has(a) || !PH.geckoMatches(p, tokenName)) continue;
+        add(p);
+        if (p.attributes) info.set(a, p.attributes);
+      }
+    }
+
+    out.liquidity = result.liquidity;
+    const tx = { ...result.transactions };
+    let txComplete = true;
+    const all = new Set([...first, ...found.keys()]);
+    let active = 0;
+    for (const a of all) {
+      const at = first.has(a) ? firstInfo[a] : info.get(a);
+      if (PH.num(at?.reserve_in_usd) > 0) active++;
+      if (first.has(a) || !at) continue;
+      out.liquidity += parseFloat(at.reserve_in_usd) || 0;
+      const h = at.transactions?.h24;
+      if (h && Number.isFinite(Number(h.buys)) && Number.isFinite(Number(h.sells))) {
+        const buys = Number(h.buys) || 0, sells = Number(h.sells) || 0;
+        tx.buys += buys; tx.sells += sells; tx.total += buys + sells;
+      } else txComplete = false;
+    }
+    // buyVolume / sellVolume stay the original traded USD figures; only counts are expanded.
+    out.transactions = txComplete ? tx : null;
+    out.pools = [...all].filter(a => first.has(a) || PH.num(info.get(a)?.reserve_in_usd) > 0 ||
+      PH.num(info.get(a)?.transactions?.h24?.buys) + PH.num(info.get(a)?.transactions?.h24?.sells) > 0);
+    out.poolCount = all.size;
+    out.activePools = active;
+    out.ok = true;
+    console.log('  History coverage: ' + all.size + ' pools (' + first.size + ' on page 1), liquidity $' + out.liquidity.toFixed(0));
+  } catch (e) {
+    console.warn('::warning::' + tokenName + ' expanded pool history unavailable: ' + e.message + ' — no liquidity/transaction history point for this token.');
+    out.ok = false;
+    return out;
+  }
+
+  try {
+    const base = DEX_BASE_PAIRS[tokenConfig.address.toLowerCase()];
+    if (result.tokensInLP > 0 && base?.length) {
+      const extras = await PH.extraDexPairs('./data', tokenName, base, found);
+      out.tokensInLP = result.tokensInLP;
+      for (const p of extras) out.tokensInLP += PH.tokenAmount(p, tokenName);
+      console.log('  LP history coverage: ' + (base.length + extras.length) + ' pools, ' + extras.filter(p => p.estimatedTokenAmount).length + ' from CoinGecko where DexScreener has none');
+    }
+  } catch (e) {
+    console.warn('::warning::' + tokenName + ' expanded LP history unavailable: ' + e.message + ' — no LP history point for this token.');
+    out.tokensInLP = null;
+  }
+  return out;
 }
 
 // ─── Main token fetcher ────────────────────────────────────────────────────────
@@ -327,6 +425,7 @@ async function fetchTokenData(tokenName, tokenConfig) {
 
     // 4. BATCH pool info — 30 pools per call instead of 1 per call (huge saving!)
     const poolInfoMap = await fetchPoolsBatch(poolAddresses, result.errors);
+    result._pools = pools; result._poolInfo = poolInfoMap;
     for (const attrs of Object.values(poolInfoMap)) {
       result.liquidity += parseFloat(attrs?.reserve_in_usd) || 0;
     }
@@ -386,6 +485,9 @@ async function fetchTokenData(tokenName, tokenConfig) {
     transactions: !bad('transactions'),
     liquidity:    !bad('liquidity')
   };
+  result.history = await expandedHistory(tokenName, tokenConfig, result._pools || [], result._poolInfo || {}, result);
+  delete result._pools; delete result._poolInfo;
+
   const missing = Object.entries(result.complete).filter(([, ok]) => !ok).map(([k]) => k);
   if (missing.length) console.warn(`  \u26a0 ${tokenName}: incomplete this run \u2014 ${missing.join(', ')} (${result.errors.length} error(s))`);
 
@@ -472,24 +574,30 @@ async function main() {
   const valid = { PTGC: ptgcValid, UFO: ufoValid };
   const whole = (name, figure) => valid[name] && tokenData[name].complete[figure];
 
-  const liqPoint = { timestamp };
-  if (whole('PTGC', 'liquidity')) liqPoint.PTGC = tokenData.PTGC.liquidity;
-  if (whole('UFO',  'liquidity')) liqPoint.UFO  = tokenData.UFO.liquidity;
-  if (liqPoint.PTGC !== undefined || liqPoint.UFO !== undefined) liquidityHistory.snapshots.push(liqPoint);
-  else console.warn('\u26a0 liquidity-history: no complete figure this run \u2014 no point appended.');
-
-  const txnPoint = { timestamp };
-  if (whole('PTGC', 'transactions')) txnPoint.PTGC = tokenData.PTGC.transactions;
-  if (whole('UFO',  'transactions')) txnPoint.UFO  = tokenData.UFO.transactions;
-  if (txnPoint.PTGC !== undefined || txnPoint.UFO !== undefined) transactionHistory.snapshots.push(txnPoint);
-  else console.warn('\u26a0 transaction-history: no complete figure this run \u2014 no point appended.');
-
-  if ((ptgcValid && tokenData.PTGC.tokensInLP !== null) || (ufoValid && tokenData.UFO.tokensInLP !== null)) {
-    tokensInLPHistory.snapshots.push({
-      timestamp,
-      ...(ptgcValid && tokenData.PTGC.tokensInLP !== null ? { PTGC: tokenData.PTGC.tokensInLP } : {}),
-      ...(ufoValid  && tokenData.UFO.tokensInLP  !== null ? { UFO:  tokenData.UFO.tokensInLP  } : {})
-    });
+  // AUD-12: history points use every discovered pool. The current snapshot below keeps its original figures.
+  const hist = name => tokenData[name].history || {};
+  const liqPoint = { timestamp, coverage: 'all-pools' };
+  const txnPoint = { timestamp, coverage: 'all-pools' };
+  const lpPoint  = { timestamp, coverage: 'all-pools' };
+  for (const name of ['PTGC', 'UFO']) {
+    const h = hist(name);
+    if (whole(name, 'liquidity') && h.ok && PH.checkWrite(liquidityHistory, 'liquidity-history', name, h.liquidity, timestamp))
+      liqPoint[name] = h.liquidity;
+    if (whole(name, 'transactions') && h.ok && h.transactions) {
+      // A quiet day can have no trades; negative or non-finite counts are never a measurement.
+      const t = h.transactions;
+      if ([t.buys, t.sells, t.total].every(v => typeof v === 'number' && Number.isFinite(v) && v >= 0)) txnPoint[name] = t;
+    }
+    if (valid[name] && h.tokensInLP != null && PH.checkWrite(tokensInLPHistory, 'tokensinlp-history', name, h.tokensInLP, timestamp))
+      lpPoint[name] = h.tokensInLP;
+  }
+  for (const [label, history, point] of [
+    ['liquidity-history', liquidityHistory, liqPoint],
+    ['transaction-history', transactionHistory, txnPoint],
+    ['tokensinlp-history', tokensInLPHistory, lpPoint]
+  ]) {
+    if (point.PTGC !== undefined || point.UFO !== undefined) history.snapshots.push(point);
+    else console.warn('\u26a0 ' + label + ': no complete figure this run \u2014 no point appended.');
   }
 
   // c4 (Audit III, 2026-10-07): retention by TIME, not count. "Last 500 snapshots" was written for 4–5 runs a day (~100 days);
@@ -504,7 +612,18 @@ async function main() {
       if (!isFinite(t) || t < cutoff) continue;
       if (Date.now() - t > THIN_AFTER_MS) {
         const hour = Math.floor(t / 3600000);
-        if (hour === lastHour) { kept[kept.length - 1] = s; continue; }   // keep the latest point of each hour
+        if (hour === lastHour) {
+          // Keep the latest point of each hour, without losing a token that only the earlier point measured.
+          const earlier = kept[kept.length - 1];
+          let merged = s;
+          for (const name of ['PTGC', 'UFO']) {
+            if (s[name] == null && earlier[name] != null && earlier.coverage === s.coverage) {
+              if (merged === s) merged = { ...s };
+              merged[name] = earlier[name];
+            }
+          }
+          kept[kept.length - 1] = merged; continue;
+        }
         lastHour = hour;
       }
       kept.push(s);
@@ -559,6 +678,19 @@ async function main() {
     carry('transactions', 'transactions');
     carry('liquidity', 'liquidity');
     if (Object.keys(carriedFrom).length) out.carriedFrom = carriedFrom;
+    // Remember newly discovered pools for later runs and for lv-snapshot; keep the previous list if discovery failed.
+    if (t.history?.ok) {
+      // Only persist pools the on-chain index does not already list, so this published file stays small.
+      let tracked = {};
+      try { tracked = JSON.parse(fs.readFileSync('./data/swap-volume.json', 'utf8')).pools || {}; } catch (e) {}
+      const indexed = new Set(Object.keys(tracked).filter(a => (tracked[a]?.tokens || []).includes(name)).map(a => a.toLowerCase()));
+      out.historyCoverage = {
+        poolCount: t.history.poolCount,
+        liquidity: t.history.liquidity,
+        tokensInLP: t.history.tokensInLP,
+        pools: t.history.pools.filter(a => !indexed.has(a))
+      };
+    } else if (p?.historyCoverage) out.historyCoverage = p.historyCoverage;
     return out;
   };
 
