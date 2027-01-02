@@ -257,6 +257,32 @@ const main = async () => {
     out.stats[sym] = { transfers: xfers.length, candidates: addrs.length, contracts: nContracts, arrivals: nIn, departures: nOut, kept: events.length };
   }
 
+  // AUD-33: publish a USD price so every New Holders view hides the same sub-$1 wallets.
+  // Raw events and balances stay complete.
+  let burn = null;
+  try { burn = JSON.parse(fs.readFileSync('data/burn-summary.json', 'utf8')); } catch (e) {}
+  let intraday = null;
+  try { intraday = JSON.parse(fs.readFileSync('data/charts-intraday.json', 'utf8')); } catch (e) {}
+  for (const sym of Object.keys(TOKENS)) {
+    if (!out.tokens[sym]) continue;
+    const addr = TOKENS[sym].address;
+    const pairs = ['PTGC', 'UFO'].flatMap(n => {
+      const x = burn?.[n]?.pairs;
+      return Array.isArray(x) ? x : Array.isArray(x?.pairs) ? x.pairs : [];
+    }).filter(p => p && String(p.baseToken?.address || '').toLowerCase() === addr && parseFloat(p.priceUsd) > 0);
+    const main = sym === 'PTGC' ? '0xf5a89a6487d62df5308cdda89c566c5b5ef94c11' : '0xe221e6fc30e5787f0d551f980b4da1055d832a03';
+    const best = pairs.find(p => String(p.pairAddress || '').toLowerCase() === main) ||
+      pairs.sort((x, y) => (y.liquidity?.usd || 0) - (x.liquidity?.usd || 0))[0];
+    let price = best ? parseFloat(best.priceUsd) : 0;
+    if (!(price > 0)) {
+      const series = intraday?.tokens?.[sym]?.hourly?.series;
+      const last = Array.isArray(series) && series.length ? Number(series[series.length - 1]?.[1]) : 0;
+      if (last > 0) price = last;
+    }
+    if (!(price > 0)) price = Number(out.tokens[sym].priceUsd) || 0;
+    if (price > 0) out.tokens[sym].priceUsd = price;
+  }
+
   out.generatedAt = new Date().toISOString();
   fs.mkdirSync(OUT_PATH.replace(/\/[^/]+$/, ''), { recursive: true });
   // One event per line: the hourly data commit's diff then shows exactly who arrived or left.

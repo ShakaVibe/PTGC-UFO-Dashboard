@@ -6815,6 +6815,18 @@
     // The ⓘ on the Holders box opens HoldersSingleModal (the 2026-09-26 card, with a 7D/30D/90D trend window)
     // directly. The old in-page modal (HolderAnalyticsModal + PctBadge, 2025) was deleted 2026-09-26 — the card
     // prints every number it did.
+    /* AUD-33: hide absurd LP-row price changes caused by an empty or near-empty pool. */
+    const lpRowChg=(p,addr,tokenChg)=>{
+      const v=pairTokenChg(p,addr,tokenChg);if(v==null)return null;
+      if(!(Number(p?.liq)>0)&&Math.abs(v)>=100)return null;
+      if(Number(p?.liq)<100&&Math.abs(v)>=100)return null;
+      if(Math.abs(v)>999)return null;
+      return v;
+    };
+    const lpRowChgLabel=(p)=>{
+      const t=Number(p?.pairCreatedAt);
+      return t>0&&Date.now()-t<24*3600*1000?'new':'—';
+    };
     const LPRow=({pair,theme,mainAddr,v2=false,tokenChg})=>{
       const[logoErr,setLogoErr]=useState(false);
       const[det,setDet]=useState(false);
@@ -6826,7 +6838,7 @@
       const buys=pair._fromChain?null:(isBaseTx?pair.txns?.h24?.buys:pair.txns?.h24?.sells);
       const sells=pair._fromChain?null:(isBaseTx?pair.txns?.h24?.sells:pair.txns?.h24?.buys);
       const txKnown=buys!=null&&sells!=null;
-      const chg=pairTokenChg(pair,mainAddr,tokenChg),chgKnown=chg!=null,up=chgKnown&&chg>=0;   // quote-side pool: this token's own 24h change, not the other token's
+      const chg=lpRowChg(pair,mainAddr,tokenChg),chgKnown=chg!=null,up=chgKnown&&chg>=0;   // quote-side pool: this token's own 24h change, not the other token's
       const isBase=pair.baseToken?.address?.toLowerCase()===mainAddr?.toLowerCase();
       const other=isBase?pair.quoteToken:pair.baseToken;
       const logo=getLogo(other?.address);
@@ -6838,13 +6850,13 @@
             <div className="col-span-2"><div className={`font-semibold ${theme.text}`}>{pair.baseToken?.symbol}/{pair.quoteToken?.symbol}</div><div className="text-gray-500 text-sm">{pair.dexId ? pair.dexId.charAt(0).toUpperCase() + pair.dexId.slice(1) : 'PulseX'}{pair.labels?.length > 0 ? ` ${pair.labels[0]}` : ''}</div></div>
             <div className="col-span-2 text-right"><div className="text-white text-xs">Volume</div><div className="text-white font-semibold">{fmtUSD(vol)}</div></div>
             <div className="col-span-2 text-right"><div className="text-white text-xs">Liquidity</div><div className="text-white">{fmtUSD(liq)}</div></div>
-            <div className="col-span-1 text-center"><div className="text-white text-xs">24h</div>{chgKnown?<div className={up?'text-green-400':'text-red-400'}>{up?'\u25B2':'\u25BC'} {Math.abs(chg).toFixed(1)}%</div>:<div className="text-gray-500">{'\u2014'}</div>}</div>
+            <div className="col-span-1 text-center"><div className="text-white text-xs">24h</div>{chgKnown?<div className={up?'text-green-400':'text-red-400'}>{up?'\u25B2':'\u25BC'} {Math.abs(chg).toFixed(1)}%</div>:<div className="text-gray-500">{(pairTokenChg(pair,mainAddr,tokenChg)!=null?lpRowChgLabel(pair):'—')}</div>}</div>
             <div className="col-span-1 text-center"><div className="text-white text-xs">Txns</div>{txKnown?<div><span className="text-green-400"><BsN k="b" n={buys}/></span>/<span className="text-red-400"><BsN k="s" n={sells}/></span></div>:<div className="text-gray-500">{'\u2014'}</div>}</div>
             <div className="col-span-1 text-right"><div className="text-white text-xs">Vol/Liq</div><div className="text-white">{ratio}</div></div>
             <div className="col-span-2 flex justify-end gap-2"><button onClick={()=>setDet(!det)} aria-label="Pool details" aria-expanded={det} className="text-lg hover:scale-110">{'\u2139\uFE0F'}</button><a href={`https://dexscreener.com/pulsechain/${pair.pairAddress}`} target="_blank" rel="noopener noreferrer" aria-label="View pair on DexScreener" className="text-lg hover:scale-110">{'\u{1F4C8}'}</a><a href={`https://www.dextools.io/app/en/pulse/pair-explorer/${pair.pairAddress}`} target="_blank" rel="noopener noreferrer" aria-label="View pair on DEXTools" className="text-lg hover:scale-110">{'\u{1F4CA}'}</a></div>
           </div>
           <div className="sm:hidden">
-            <div className="flex items-center gap-3 mb-2">{other?.address?.toLowerCase()===WETH_ADDRESS?<img src={ETH_LOGO} alt="" className="w-8 h-8 rounded-full"/>:(!logoErr&&logo?<img src={logo} alt="" className="w-8 h-8 rounded-full bg-black/50" onError={()=>setLogoErr(true)}/>:<div className="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center text-xs font-bold">{other?.symbol?.[0]}</div>)}<div className="flex-1"><div className={`font-semibold ${theme.text} text-sm`}>{pair.baseToken?.symbol}/{pair.quoteToken?.symbol}</div></div>{chgKnown?<div className={`text-sm font-semibold ${up?'text-green-400':'text-red-400'}`}>{up?'\u25B2':'\u25BC'} {Math.abs(chg).toFixed(1)}%</div>:<div className="text-sm font-semibold text-gray-500">{'\u2014'}</div>}</div>
+            <div className="flex items-center gap-3 mb-2">{other?.address?.toLowerCase()===WETH_ADDRESS?<img src={ETH_LOGO} alt="" className="w-8 h-8 rounded-full"/>:(!logoErr&&logo?<img src={logo} alt="" className="w-8 h-8 rounded-full bg-black/50" onError={()=>setLogoErr(true)}/>:<div className="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center text-xs font-bold">{other?.symbol?.[0]}</div>)}<div className="flex-1"><div className={`font-semibold ${theme.text} text-sm`}>{pair.baseToken?.symbol}/{pair.quoteToken?.symbol}</div></div>{chgKnown?<div className={`text-sm font-semibold ${up?'text-green-400':'text-red-400'}`}>{up?'\u25B2':'\u25BC'} {Math.abs(chg).toFixed(1)}%</div>:<div className="text-sm font-semibold text-gray-500">{(pairTokenChg(pair,mainAddr,tokenChg)!=null?lpRowChgLabel(pair):'—')}</div>}</div>
             <div className="grid grid-cols-4 gap-2 text-center text-xs"><div><div className="text-gray-400">Vol</div><div className="text-white">{fmtUSD(vol)}</div></div><div><div className="text-gray-400">Liq</div><div className="text-white">{fmtUSD(liq)}</div></div><div><div className="text-gray-400">Txns</div>{txKnown?<div><span className="text-green-400"><BsN k="b" n={buys}/></span>/<span className="text-red-400"><BsN k="s" n={sells}/></span></div>:<div className="text-gray-500">{'\u2014'}</div>}</div><div><div className="text-gray-400">V/L</div><div className="text-white">{ratio}</div></div></div>
           </div>
           {det&&(
@@ -7667,7 +7679,7 @@
       newHolders:(token)=>(
         <>
           <p>Every wallet that became a {token} holder in the selected window — its balance went from zero to above zero — newest first, with what it holds now and the league creatures that holding adds up to. "Left" is the other direction: wallets whose balance went back to zero.</p>
-          <p>New minus Left is the net change in holders. A wallet that came and went inside the window is listed under "in and out" and counted in neither. Only real wallets: pools, routers, the staking and DAO contracts, the burn address and the DAO treasury wallets are left out. Updated hourly from the chain.</p>
+          <p>New minus Left is the net change in holders. A wallet that came and went inside the window is listed under "in and out" and counted in neither. Only real wallets: pools, routers, the staking and DAO contracts, the burn address and the DAO treasury wallets are left out. Wallets worth less than $1 are hidden: new holders by what they hold now, departed holders by what they held before leaving. Updated hourly from the chain.</p>
         </>
       ),
       valueGenerated:(token,cfg)=>{
@@ -11520,11 +11532,12 @@
       const ratio=liq>0&&vol!=null?(vol/liq).toFixed(3):'\u2014';
       const isBaseTx=pairIsBase(pair,mainAddr);   // Audit V v8: on a quote-side pool DexScreener's sells are this token's buys
       const buys=pair._fromChain?null:(isBaseTx?pair.txns?.h24?.buys:pair.txns?.h24?.sells),sells=pair._fromChain?null:(isBaseTx?pair.txns?.h24?.sells:pair.txns?.h24?.buys),txTotal=(buys!=null&&sells!=null)?buys+sells:null;
-      const chg=pairTokenChg(pair,mainAddr,tokenChg),chgKnown=chg!=null,chgOwn=!pairIsBase(pair,mainAddr);   // quote-side pool: this token's own change
+      const chg=lpRowChg(pair,mainAddr,tokenChg),chgKnown=chg!=null,chgOwn=!pairIsBase(pair,mainAddr);   // quote-side pool: this token's own change
       const vgM=pf?pf.get(pair.pairAddress):undefined;   // Audit V v24: the fees this pool's trades paid, read from the chain
       /* volume vs the day before (Shaka's mock-up): today's DexScreener 24 h against the previous 24 h of the pool's curve (bins -8..-4, complete ones) — null when the curve is missing or that day was zero */
       const prior=(pts&&pts.length>=8)?pts.slice(-8,-4).reduce((s,p)=>s+(p.v>0?p.v:0),0):0;
       const volChg=(prior>0&&vol!=null&&isFinite(vol))?((vol-prior)/prior)*100:null;
+      const volChgTiny=volChg!=null&&(volChg>999||(prior<25&&volChg>100));   // AUD-33: extreme increases only; keep ordinary changes
       const isBase=pair.baseToken?.address?.toLowerCase()===mainAddr?.toLowerCase();
       const other=isBase?pair.quoteToken:pair.baseToken;
       const logo=getLogo(other?.address);
@@ -11538,12 +11551,12 @@
             <div className="p2-lprk"><span className={theme.text}>{rank}</span></div>
             <div className="p2-lplg">{isWeth?<img src={ETH_LOGO} alt=""/>:(!logoErr&&logo?<img src={logo} alt="" onError={()=>setLogoErr(true)}/>:<div className="d">{other?.symbol?.[0]}</div>)}</div>
             <div className="p2-lpnm"><div className={`p ${theme.text}`}>{name}</div><div className="d">{dex}</div></div>
-            <div className="tabular-nums"><div className="p2-lpv">{fmtUSD(vol)}</div>{volChg!=null&&<div className={`p2-lpvc ${volChg>=0?'up':'dn'}`} title="24h volume vs the day before"><i aria-hidden="true">{volChg>=0?'\u25B2':'\u25BC'}</i>{Math.abs(volChg).toFixed(0)}%</div>}</div>
+            <div className="tabular-nums"><div className="p2-lpv">{fmtUSD(vol)}</div>{volChgTiny?<div className="p2-lpvc" style={{color:"rgba(255,255,255,.35)"}} title="Previous volume is too small for a meaningful percentage change">{lpRowChgLabel(pair)}</div>:volChg!=null&&<div className={`p2-lpvc ${volChg>=0?'up':'dn'}`} title="24h volume vs the day before"><i aria-hidden="true">{volChg>=0?'\u25B2':'\u25BC'}</i>{Math.abs(volChg).toFixed(0)}%</div>}</div>
             <div className="p2-lpsp c-sp"><LpSpark pts={pts} upColor={upColor} label={name} up={volChg!=null?volChg>=0:undefined}/></div>
             {pf?<div className="p2-lpv m vg tabular-nums c-vg" title="Fees paid on this pool's trades in the last 24h, read from the chain">{vgM==null?'\u2014':fmtUSD(vgM)}</div>
               :<div className="p2-lpv m vg tabular-nums c-vg" title={feeRate>0?`${(feeRate*100).toFixed(0)}% of this pair's 24h volume`:undefined}>{(vol!=null&&isFinite(vol)&&feeRate>0)?fmtUSD(vol*feeRate):'\u2014'}</div>}
             <div className="p2-lpv m tabular-nums">{fmtUSD(liq)}</div>
-            <div className="tabular-nums c-mid" title={chgOwn&&chgKnown?`${tokenSym||'This token'}'s 24h price change (DexScreener's figure for this pool is ${pair.baseToken?.symbol||'the other token'}'s)`:undefined}>{chgKnown?<span className={`p2-lpch ${chg>=0?'up':'dn'}`}><i aria-hidden="true">{chg>=0?'\u25B2':'\u25BC'}</i>{Math.abs(chg).toFixed(1)}%</span>:<span className="p2-lpch na">{'\u2014'}</span>}</div>
+            <div className="tabular-nums c-mid" title={chgOwn&&chgKnown?`${tokenSym||'This token'}'s 24h price change (DexScreener's figure for this pool is ${pair.baseToken?.symbol||'the other token'}'s)`:undefined}>{chgKnown?<span className={`p2-lpch ${chg>=0?'up':'dn'}`}><i aria-hidden="true">{chg>=0?'\u25B2':'\u25BC'}</i>{Math.abs(chg).toFixed(1)}%</span>:<span className="p2-lpch na">{(pairTokenChg(pair,mainAddr,tokenChg)!=null?lpRowChgLabel(pair):'—')}</span>}</div>
             <div className="p2-lptx tabular-nums c-tx c-mid"><div className="t">{txTotal??'\u2014'}</div><div className="bs"><b><span className="sr-only">buys </span>{buys??'\u2014'}</b><s aria-hidden="true"></s><i><span className="sr-only">sells </span>{sells??'\u2014'}</i></div></div>
             <div className="p2-lpv m tabular-nums c-vl c-mid">{ratio}</div>
             <div className="p2-lpac">
@@ -11679,7 +11692,19 @@
     const fetchNewHolders=(force=false)=>{   // → the file, or null (failed / malformed / too old). Cached NH_TTL; module-level so the tile and the window share one read.
       if(!force&&_nhAt&&Date.now()-_nhAt<NH_TTL)return Promise.resolve(_nhFile);
       if(_nhP)return _nhP;
-      _nhP=dataFetch(NEW_HOLDERS_URL).then(r=>r.ok?r.json():null).then(j=>{
+      _nhP=dataFetch(NEW_HOLDERS_URL).then(r=>r.ok?r.json():null).then(async j=>{
+        // Files written before AUD-33 have no price; use the hourly burn summary until the next pipeline run.
+        if(nhFileOk(j)&&['PTGC','UFO'].some(t=>!(Number(j.tokens[t].priceUsd)>0))){
+          let burn=null;
+          try{burn=burnHistoryCache||await dataFetch(BURN_HISTORY_URL).then(r=>r.ok?r.json():null);}catch(e){}
+          if(burn){
+            const tokens={...j.tokens};
+            for(const t of ['PTGC','UFO'])if(!(Number(tokens[t].priceUsd)>0)){
+              const v=nhPriceFromBurn(burn,t);if(v>0)tokens[t]={...tokens[t],priceUsd:v};
+            }
+            j={...j,tokens};
+          }
+        }
         _nhP=null;_nhAt=Date.now();
         _nhFile=(nhFileOk(j)&&Date.now()-Date.parse(j.generatedAt)<NH_MAX_AGE)?j:null;
         return _nhFile;
@@ -11704,6 +11729,15 @@
        below = LEFT, below → below = came AND went (a bot bouncing in and out, listed once under "in and out", never counted),
        holding → holding = sold and re-bought, not listed. New − Left = net, the same per-wallet reading PulseScan's count
        has. "Holding" = any balance above zero (Shaka: no floor). One wallet was six of the top seven rows before this. */
+    const NH_MIN_USD=1;
+    const nhPriceFromBurn=(burn,token)=>{
+      const addr=String(TOKENS[token]?.address||'').toLowerCase();
+      const main=String(TOKENS[token]?.mainPair||'').toLowerCase();
+      const all=[burn?.PTGC,burn?.UFO].flatMap(t=>{const x=t?.pairs;return Array.isArray(x)?x:Array.isArray(x?.pairs)?x.pairs:[];});
+      const pairs=all.filter(p=>p&&String(p.baseToken?.address||'').toLowerCase()===addr&&parseFloat(p.priceUsd)>0);
+      const best=pairs.find(p=>String(p.pairAddress||'').toLowerCase()===main)||pairs.sort((a,b)=>(b.liquidity?.usd||0)-(a.liquidity?.usd||0))[0];
+      return best?parseFloat(best.priceUsd):null;
+    };
     const nhView=(file,token,hours,now=Date.now())=>{
       if(!file)return null;
       const T=file.tokens[token];if(!T)return null;
@@ -11721,6 +11755,12 @@
         else if(!heldBefore&&!holdsNow)bounced.push({a,t:last.t,tx:last.tx,b:last.b,times,had:last.had});
         /* heldBefore && holdsNow: churned but still a holder — nothing to list */
       }
+      /* AUD-33: display only wallets whose holding is worth at least $1. New wallets use their current balance;
+         departed wallets use what they held before leaving. Unknown price or balance keeps the wallet visible. */
+      const px=Number(T.priceUsd);
+      const dust=v=>px>0&&typeof v==='number'&&isFinite(v)&&v>=0&&v*px<NH_MIN_USD;
+      const keep=(arr,get)=>{const r=arr.filter(e=>!dust(get(e)));arr.splice(0,arr.length,...r);};
+      keep(ins,e=>e.bal);keep(outs,e=>e.had);keep(bounced,e=>e.had);
       ins.sort((x,y)=>y.t-x.t);outs.sort((x,y)=>y.t-x.t);bounced.sort((x,y)=>y.t-x.t);
       const coveredFrom=file.coveredFrom&&Number(file.coveredFrom.ts);
       const covered=!(coveredFrom>since+2*3600);   // 2 h tolerance — the first backfill's block arithmetic
@@ -12840,7 +12880,7 @@
                           </table>
                         </div>)}
                     </div>)}
-                  <div className="mt-4 text-[10px] text-white/30 leading-relaxed">Real wallets only — pools, routers, the staking and DAO contracts, the burn address and the DAO treasury wallets are never listed. A wallet is "new" when its {token} balance went from zero to above zero; it "left" when it went back to zero. A wallet that came and went inside the period is listed under "in and out" and counted in neither figure. Updated hourly from the chain; holdings are read at the same time.</div>
+                  <div className="mt-4 text-[10px] text-white/30 leading-relaxed">Real wallets only — pools, routers, the staking and DAO contracts, the burn address and the DAO treasury wallets are never listed. Wallets worth less than $1 are hidden: new holders by what they hold now, departed and in-and-out wallets by what they held before leaving. A wallet is "new" when its {token} balance went from zero to above zero; it "left" when it went back to zero. A wallet that came and went inside the period is listed under "in and out" and counted in neither figure. Updated hourly from the chain; holdings are read at the same time.</div>
                 </>
               )}
             </div>
@@ -15359,6 +15399,7 @@
       const rhCoresLiq=rhCoresPairs.reduce((s,p)=>s+(p.liq||0),0);
       
       const high=filteredSorted.filter(p=>p.liq>=MIN_LIQ||p.rhCore||p._fromChain),low=filteredSorted.filter(p=>p.liq<MIN_LIQ&&!p.rhCore&&!p._fromChain);
+      const lpActiveCount=high.filter(p=>Number(p.liq)>0).length;   // AUD-33: $0-liquidity pools stay listed but are not active
       const[showLow,setShowLow]=useState(false);
       const lpSeries=useLpVolSeries(hdrV2?(showLow?high.concat(low):high):null);   // LP Pairs v2: 7-day volume per pool (only fetched under v2)
       const lpVolChg=(hdrV2&&!showRHCores&&data?.vol>0&&volumeByPeriod.vol7d>0)?((data.vol-volumeByPeriod.vol7d/7)/(volumeByPeriod.vol7d/7))*100:null;   // LP header v2: the KPI tile's own "vs 7d avg"
@@ -16466,14 +16507,14 @@
           {/* LP Pairs section */}
           <div className={`max-w-7xl mx-auto px-3 sm:px-6 py-4 ${hdrV2?'p2-lp':''}`} style={hdrV2?{'--lpc':isGold?'212,175,55':'124,252,0'}:undefined} data-c={hdrV2?(isGold?'gold':'green'):undefined}>
             {hdrV2?(
-              <div className="hidden sm:block mb-4"><LpHeaderV2 token={token} cfg={cfg} theme={theme} count={high.length} vol={filteredVol} vgen={lpVgen} vgMeasured={!!lpPf} liq={filteredLiq} volChg={lpVolChg} liqChg={lpLiqChg} showRHCores={showRHCores} setShowRHCores={handleSetRHCores}/></div>
+              <div className="hidden sm:block mb-4"><LpHeaderV2 token={token} cfg={cfg} theme={theme} count={lpActiveCount} vol={filteredVol} vgen={lpVgen} vgMeasured={!!lpPf} liq={filteredLiq} volChg={lpVolChg} liqChg={lpLiqChg} showRHCores={showRHCores} setShowRHCores={handleSetRHCores}/></div>
             ):(   /* classic desktop header — untouched since the v2 fork above (2026-10-01 afternoon); the v2 hook classes it carried are gone */
             <div className="hidden sm:flex items-center justify-between gap-4 mb-4 px-1">
               <div className="flex items-center gap-3">
                 <img src={cfg.logo} alt={token} className={`w-9 h-9 rounded-full`}/>
                 <div>
                   <div className="font-orbitron text-sm uppercase tracking-[0.18em] text-white/85 p2-lphd">LP Pairs</div>
-                  <div className={`text-[11px] text-white/40 tabular-nums`}>{high.length} active</div>
+                  <div className={`text-[11px] text-white/40 tabular-nums`}>{lpActiveCount} active</div>
                 </div>
                 <div className={`hidden md:flex items-center gap-4 ml-3 pl-4 border-l border-white/[0.08]`}>
                   <div >
@@ -16510,7 +16551,7 @@
                 <img src={cfg.logo} alt={token} className={`w-7 h-7 rounded-full${hdrV2?' p2-lplogo':''}`}/>
                 <div>
                   <div className="font-orbitron text-xs uppercase tracking-[0.18em] text-white/85">LP Pairs</div>
-                  <div className="text-[10px] text-white/40 tabular-nums">{high.length} active</div>
+                  <div className="text-[10px] text-white/40 tabular-nums">{lpActiveCount} active</div>
                 </div>
               </div>
               {hdrV2&&<div className="p2-lphm tabular-nums">{/* phones (2026-10-02): the band's three figures as one quiet line — the desktop band is LpHeaderV2 */}

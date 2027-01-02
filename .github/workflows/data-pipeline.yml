@@ -83,6 +83,23 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `skip=${skip}\n`);
           '
 
+      # ---------- AUD-17: internal generator caches ----------
+      # Latest copies are kept in Actions cache. Git keeps every file and receives a checkpoint daily.
+      # If Actions has no cache, the pipeline uses the copies checked out from git.
+      - name: Restore internal caches from Actions
+        if: steps.fresh.outputs.skip != 'true' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/pipeline-cache
+          key: ptgc-internal-cache-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ptgc-internal-cache-v1-
+
+      - name: Apply restored internal caches
+        if: steps.fresh.outputs.skip != 'true' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: node scripts/pipeline-cache.mjs restore
+
       # ---------- every step, in three parallel lanes (scripts/pipeline-run.mjs, 2026-10-06) ----------
       # The gates (file age, not clock — scripts/pipeline-gate.mjs), `only=` and `force=` are honoured
       # inside; a failing step never stops the others; the summary lands in $RUNNER_TEMP for the report.
@@ -94,9 +111,26 @@ jobs:
         env:
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
 
+      - name: Prepare internal caches for Actions
+        id: prepare_cache
+        if: always() && steps.fresh.outputs.skip != 'true' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: node scripts/pipeline-cache.mjs prepare
+
+      - name: Save internal caches to Actions
+        id: save_cache
+        if: always() && steps.fresh.outputs.skip != 'true' && github.ref == 'refs/heads/main' && steps.prepare_cache.outputs.prepared == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/pipeline-cache
+          key: ptgc-internal-cache-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
       # ---------- one commit, only the files the steps above own ----------
       - name: Commit if changed (rebase + retry)
         if: always() && steps.fresh.outputs.skip != 'true'
+        env:
+          CACHE_SAVED: ${{ steps.save_cache.outcome }}
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -123,6 +157,13 @@ jobs:
             data/league-history.json \
             data/swap-volume.json data/swap-volume-cache.json \
             data/pipeline-status.json; do
+            case "$f" in
+              data/swap-volume-cache.json|data/ufo-ptgc-burns-cache.json|data/top-stakers-cache.json)
+                if [ "$CACHE_SAVED" = success ] && node scripts/pipeline-cache.mjs defer "$f"; then
+                  echo "$f: saved in Actions cache; git checkpoint not due"
+                  continue
+                fi ;;
+            esac
             if [ -e "$f" ] || git ls-files --error-unmatch "$f" >/dev/null 2>&1; then add="$add $f"; fi
           done
           # shellcheck disable=SC2086

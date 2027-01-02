@@ -44,6 +44,11 @@
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0s!important;scroll-behavior:auto!important}
 }
+/* AUD-26: while loading, keep the footer below the fold, where a populated month puts it. */
+.ledger-loading{min-height:100vh;box-sizing:border-box}
+/* Summary totals add a line when loaded. Only the loading state reserves that line. */
+#main-content > div[aria-busy="true"]{box-sizing:border-box;min-height:374px}
+@media(min-width:768px){#main-content > div[aria-busy="true"]{min-height:224px}}
 main[id]:focus{outline:none}main#main-content{scroll-margin-top:72px}
   </style>
 </head>
@@ -222,6 +227,21 @@ main[id]:focus{outline:none}main#main-content{scroll-margin-top:72px}
       return (m / 60).toFixed(1).replace(/\.0$/, '') + 'h old';
     };
     
+    /* AUD-26: month buttons are present on the first render, so the summary does not move down later. */
+    const ledgerMonths = () => {
+        const months = [];
+        const now = new Date();
+        for (let i = 0; i < 7; i++) {
+          const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+          months.push({
+            value: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`,
+            label: d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
+            shortLabel: d.toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' })
+          });
+        }
+        return months;
+    };
+
     const DAOLedger = () => {
       const [transactions, setTransactions] = useState([]);
       const [tokenTxns, setTokenTxns] = useState([]);
@@ -237,7 +257,28 @@ main[id]:focus{outline:none}main#main-content{scroll-margin-top:72px}
         const now = new Date();
         return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
       });
-      const [availableMonths, setAvailableMonths] = useState([]);
+      const [availableMonths] = useState(ledgerMonths);
+      const [initialReady, setInitialReady] = useState(false);
+      const [initialFontsReady, setInitialFontsReady] = useState(false);
+      useEffect(() => {
+        let active=true;
+        const done=()=>{if(active)setInitialFontsReady(true);};
+        const timer=setTimeout(done,600);
+        try{
+          if(document.fonts&&document.fonts.load){
+            Promise.all(['400 16px Rajdhani','600 14px Rajdhani','700 36px Orbitron'].map(f=>document.fonts.load(f))).then(done,done);
+          }else done();
+        }catch(e){done();}
+        return ()=>{active=false;clearTimeout(timer);};
+      }, []);
+      useEffect(() => {
+        if(!loading&&initialFontsReady)setInitialReady(true);
+      }, [loading,initialFontsReady]);
+      useEffect(() => {
+        // A slow fallback must still expose the ledger and its navigation.
+        const timer=setTimeout(()=>setInitialReady(true),10000);
+        return ()=>clearTimeout(timer);
+      }, []);
       const [filter, setFilter] = useState('all');
       
       const DEAD_ADDRESS = '0x0000000000000000000000000000000000000369';
@@ -247,21 +288,6 @@ main[id]:focus{outline:none}main#main-content{scroll-margin-top:72px}
       
       // Both DAO wallets
       const DAO_WALLETS = [WALLET1, WALLET2];
-      
-      // Generate month options (current + past 6 months), in UTC (a60)
-      useEffect(() => {
-        const months = [];
-        const now = new Date();
-        for (let i = 0; i < 7; i++) {
-          const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
-          months.push({
-            value: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`,
-            label: d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
-            shortLabel: d.toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' })
-          });
-        }
-        setAvailableMonths(months);
-      }, []);
       
       // Load transactions from pre-fetched JSON files
       useEffect(() => {
@@ -1258,6 +1284,17 @@ main[id]:focus{outline:none}main#main-content{scroll-margin-top:72px}
         }) + ' UTC';
       };
       
+      if (!initialReady) {
+        /* AUD-26: keep the stable boot screen until the first data load finishes. An empty month and a
+           populated month have different final heights; rendering either one only once avoids moving content. */
+        return (
+          <div data-boot="1" aria-busy="true" style={{minHeight:'100vh',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:12,background:'#000',color:'#fff',fontFamily:'system-ui,-apple-system,sans-serif',textAlign:'center',padding:24,boxSizing:'border-box'}}>
+            <div style={{fontSize:20,fontWeight:800,letterSpacing:'.1em',color:'#E8C044'}}>THE GRAYS DASHBOARD</div>
+            <p style={{margin:0,fontSize:12,letterSpacing:'.14em',color:'rgba(255,255,255,.35)'}}>LOADING…</p>
+          </div>
+        );
+      }
+
       return (
         <div className="min-h-screen bg-[#0a0a0a] text-white p-4 md:p-8">
           <main id="main-content" tabIndex={-1} className="max-w-4xl mx-auto">
@@ -1275,7 +1312,7 @@ main[id]:focus{outline:none}main#main-content{scroll-margin-top:72px}
             
             {/* Logo */}
             <div className="flex justify-center mb-2">
-              <img src="logos/ptgc/logo-512.webp" alt="PTGC" className="h-28 md:h-36" />
+              <img src="logos/ptgc/logo-512.webp" alt="PTGC" style={{aspectRatio:"1 / 1"}} className="h-28 md:h-36" />
             </div>
             
             {/* Title */}
@@ -1432,7 +1469,7 @@ main[id]:focus{outline:none}main#main-content{scroll-margin-top:72px}
             
             {/* Content */}
             {loading ? (
-              <div className="flex flex-col items-center justify-center py-20">
+              <div className="flex flex-col items-center justify-center py-20 ledger-loading">
                 <div className="w-10 h-10 border-2 border-[#D9CA5D] border-t-transparent rounded-full animate-spin mb-4"></div>
                 <p className="text-white/50">Loading treasury data...</p>
                 <p className="text-white/30 text-sm mt-2">This may take a moment</p>
